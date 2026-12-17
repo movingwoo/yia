@@ -18,6 +18,16 @@ uv run --frozen python -m yia.backends.probe
 
 마지막 명령은 번들 Codex 샌드박스에서 임시 파일 생성을 시험합니다. OS의 샌드박스 지원이 필요합니다. 이 작업 공간에 설치한 uv는 `.tools/bin/uv`로도 실행할 수 있습니다.
 
+## PR 검토와 병합
+
+작업 브랜치를 푸시하고 `gh pr create --base main`으로 PR을 엽니다. PR을 열거나 커밋을 추가하면 GitHub Actions가 Linux와 macOS에서 테스트와 서비스 설정을 검사합니다. Linux에서는 Ruff도 실행합니다. 두 환경이 모두 통과하면 `CI result`가 성공합니다. 병합 후에는 `main`에서도 다시 검사합니다.
+
+1. PR의 **Files changed**에서 변경 내용을 직접 검토합니다. [GitHub에서는 작성자 본인의 승인 리뷰를 지원하지 않습니다.](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews)
+2. 저장소 루트에서 `python3 scripts/merge_pr.py 7`처럼 PR 번호를 지정합니다. 조회만 실행하며, CI가 통과하면 검토 링크와 최신 커밋 SHA가 표시됩니다.
+3. 검토한 버전과 일치하면 `python3 scripts/merge_pr.py 7 --reviewed <검토한 전체 SHA>`로 병합합니다. [GitHub CLI](https://cli.github.com/manual/gh_pr_merge)가 병합 시점에 SHA를 다시 대조한 뒤 커밋을 하나로 합칩니다. 새 커밋이 추가되면 다시 검토하세요.
+
+이 확인 절차는 로컬 병합 명령에 적용됩니다. [브랜치 보호](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)가 없으면 직접 푸시와 GitHub의 병합 버튼으로 우회할 수 있습니다. 브랜치 보호를 사용할 수 있는 저장소에서는 `main`에 PR과 `CI result` 통과를 필수로 지정할 수 있습니다.
+
 ## 봇 준비
 
 호스트별로 전용 OS 계정과 구독 로그인을 준비합니다. Telegram 봇 토큰은 단독 실행 호스트 또는 허브 한 곳에만 둡니다. 전용 계정에서 저장소 루트를 작업 디렉터리로 사용합니다. 아래 명령은 단독 실행과 허브의 최초 설정용입니다. 새 워커는 [워커 등록](docs/cluster.md#워커-등록)부터 진행하세요.

@@ -1,23 +1,64 @@
 name: CI
-on: [push, pull_request]
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked --python 3.12
-      - run: uv run --frozen ruff check src tests scripts
-      - run: uv run --frozen ruff format --check src tests scripts
-      - run: uv run --frozen pytest -q
-      - if: runner.os == 'macOS'
-        run: plutil -lint deploy/launchd/com.movingwoo.yia.plist
-      - if: runner.os == 'Linux'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: Check lint and formatting
+        if: runner.os == 'Linux'
         run: |
-          sed 's|^ExecStart=.*|ExecStart=/bin/true|' deploy/systemd/yia.service > /tmp/yia.service
-          systemd-analyze verify /tmp/yia.service
+          uv run --frozen ruff check src tests scripts
+          uv run --frozen ruff format --check src tests scripts
+      - name: Run tests
+        run: uv run --frozen pytest -q
+      - name: Validate launchd configuration
+        if: runner.os == 'macOS'
+        run: plutil -lint deploy/launchd/com.movingwoo.yia.plist
+      - name: Validate systemd configuration
+        if: runner.os == 'Linux'
+        run: |
+          sed 's|^ExecStart=.*|ExecStart=/bin/true|' deploy/systemd/yia.service > "$RUNNER_TEMP/yia.service"
+          systemd-analyze verify "$RUNNER_TEMP/yia.service"
+
+  result:
+    name: CI result
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require success on both platforms
+        env:
+          RESULT: ${{ needs.test.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          printf 'Linux + macOS · **%s**\n\nCommit `%s`\n' "$RESULT" "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          test "$RESULT" = success
