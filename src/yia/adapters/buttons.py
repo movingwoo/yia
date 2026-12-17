@@ -15,11 +15,41 @@ class Pending:
     expires: float
 
 
+@dataclass
+class ModelMenu:
+    user: int
+    choices: dict[str, str]
+    expires: float
+
+
 class Buttons:
     """One-use, owner- and conversation-bound tickets. Nothing survives a restart."""
 
     def __init__(self):
         self.pending = {}
+        self.models = {}
+
+    def model_menu(self, key, user, names, seconds):
+        # Unlike an approval, this menu must not hold a conversation or worker request open.
+        choices = {f"model:{secrets.token_urlsafe(12)}": name for name in [*names, "default"]}
+        self.models[key] = ModelMenu(user, choices, time.monotonic() + seconds)
+        return InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        "기본값 복구" if name == "default" else name, callback_data=token
+                    )
+                ]
+                for token, name in choices.items()
+            ]
+        )
+
+    def take_model(self, key, user, token):
+        menu = self.models.get(key)
+        if menu and menu.user == user and menu.expires > time.monotonic() and token in menu.choices:
+            del self.models[key]
+            return menu.choices[token]
+        return None
 
     async def choose(self, key, user, choices, seconds, send):
         token = secrets.token_urlsafe(12)
@@ -65,6 +95,10 @@ class Buttons:
             await query.answer("만료되었거나 권한이 없어요.")
 
     def cancel(self, key=None):
+        if key is None:
+            self.models.clear()
+        else:
+            self.models.pop(key, None)
         for item in list(self.pending.values()):
             if (key is None or item.key == key) and not item.future.done():
                 item.future.set_result(None)

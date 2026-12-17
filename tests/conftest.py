@@ -6,7 +6,7 @@ import pytest
 
 from yia.adapters.telegram import TelegramAdapter
 from yia.backends.factory import BackendRegistry
-from yia.core.models import SessionKey, TurnInterrupted, TurnOutcome
+from yia.core.models import ModelInfo, SessionKey, TurnInterrupted, TurnOutcome
 from yia.core.ports import BackendCapabilities
 from yia.core.router import Router
 from yia.core.service import ConversationService
@@ -20,6 +20,7 @@ class Fake:
 
     def __init__(self, name="codex"):
         self.provider_id = name
+        self.effort = "low" if name == "codex" else None
         self.seq = 0
         self.history = []
         self.context = 80
@@ -40,6 +41,11 @@ class Fake:
 
     async def thread_model(self, thread_id):
         return "test-model"
+
+    async def list_models(self):
+        if self.provider_id == "claude":
+            return [ModelInfo("claude-sonnet", ("low", "high"), alias="sonnet")]
+        return [ModelInfo("test-codex", ("medium", "high"), default_effort="medium")]
 
     async def create_thread(self, **kwargs):
         self.seq += 1

@@ -11,6 +11,7 @@ import httpx
 
 from yia.core.models import ExecutionProfile, Route, SessionKey
 
+from .catalog import changes, snapshot
 from .metrics import anomalies
 
 log = logging.getLogger(__name__)
@@ -109,6 +110,19 @@ class HealthCheck:
                     alerts.append(f"GitHub {label} 점검 실패")
         return alerts
 
+    async def model_changes(self, name):
+        key = f"catalog.{name}"
+        try:
+            current = snapshot(await self.service.list_models(name))
+            previous = self.store.state(key)
+            alerts = changes(name, json.loads(previous) if previous else None, current)
+            self.store.set_state(key, json.dumps(current, sort_keys=True))
+        except Exception as exc:
+            return [f"{name} 모델 목록 점검 실패 ({type(exc).__name__})"]
+        if alerts:
+            alerts.append(f"/use {name} 후 /model 로 선택을 확인하세요.")
+        return alerts
+
     async def canary(self, name):
         profile = ExecutionProfile(
             "scheduled", self.cfg.runtime / "jobs", False, "disabled", False, ephemeral=True
@@ -153,6 +167,7 @@ class HealthCheck:
         signature = day + json.dumps(current, sort_keys=True)
         if self.store.state("daily") != signature:
             for name in self.service.registry.providers:
+                alerts.extend(await self.model_changes(name))
                 alerts.extend(await self.canary(name))
             alerts.extend(anomalies(self.store, now))
             alerts.extend(await self.github(now))

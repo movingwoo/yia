@@ -292,6 +292,38 @@ async def test_dm_workspace_uses_selected_workers_path_and_approval_mode(cluster
     assert not a.mac.fake.history and not a.ui.buttons.pending and not a.fake.history
 
 
+async def test_remote_model_menu_updates_only_selected_host_and_expires_on_switch(cluster):
+    a = cluster
+    await dm(a, "/host mac")
+    assert "[mac] codex" in await dm(a, "/model")
+    assert not a.hub.busy and not a.hub.peers["mac"].active
+    rows = a.bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard
+    tap = message("model")
+    tap.message.reply_markup = NS(inline_keyboard=rows)
+    tap.callback_query = NS(
+        message=tap.message,
+        data=rows[0][0].callback_data,
+        answer=AsyncMock(),
+        edit_message_reply_markup=AsyncMock(),
+    )
+    await a.ui.dispatch(tap)
+    tap.callback_query.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+    assert "test-codex" in await dm(a, "/status")
+    await dm(a, "/model")
+    rows = a.bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard
+    tap.message.reply_markup = NS(inline_keyboard=rows)
+    tap.callback_query.data = rows[-1][0].callback_data
+    await dm(a, "/host linux2")
+    await a.ui.dispatch(tap)
+    assert "만료" in tap.callback_query.answer.await_args.args[0]
+    assert "test-codex" not in await dm(a, "/status")
+    await dm(a, "/host mac")
+    assert not a.fake.history and not a.mac.fake.history
+    await dm(a, "go")
+    profile = a.mac.fake.history[-1][2]["profile"]
+    assert (profile.model, profile.effort) == ("test-codex", "medium")
+
+
 async def test_topic_approval_is_scoped_and_dropped_on_switch(cluster):
     a = cluster
     await topic(a, "/host@yia_bot mac")

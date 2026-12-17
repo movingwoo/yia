@@ -14,4 +14,5 @@ max_concurrent = 2
 [providers.claude]
 enabled = true
 model = ""
+# reasoning_effort = "high"
 max_concurrent = 1

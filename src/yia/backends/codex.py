@@ -8,7 +8,13 @@ from collections import OrderedDict
 from openai_codex import ApprovalMode, AsyncCodex, AsyncThread, CodexConfig, Sandbox
 
 from yia import workspace
-from yia.core.models import ProviderUnavailable, TurnInterrupted, TurnOutcome
+from yia.core.models import (
+    ExecutionProfile,
+    ModelInfo,
+    ProviderUnavailable,
+    TurnInterrupted,
+    TurnOutcome,
+)
 from yia.core.ports import BackendCapabilities
 
 from .probe import probe
@@ -41,6 +47,8 @@ class CodexBackend:
 
     def __init__(self, base, workspace, model="", effort="low", client=None):
         self.base, self.model, self.effort = base, model or None, effort
+        self.workspace = workspace
+        self.cli_default = None
         self.client = client or AsyncCodex(
             CodexConfig(
                 cwd=str(workspace),
@@ -81,6 +89,12 @@ class CodexBackend:
                         pipe.close()
             self.cache.clear()
             self.last.clear()
+            self.cli_default = None
+
+    def turn_model(self, profile):
+        if profile.lane == "scheduled":
+            return self.model
+        return profile.model or self.model or self.cli_default
 
     def options(self, instructions, profile):
         write = profile.lane == "work" and profile.writable and profile.approvals
@@ -115,7 +129,7 @@ class CodexBackend:
             }
         return dict(
             cwd=str(profile.cwd),
-            model=self.model,
+            model=self.turn_model(profile),
             model_provider="openai",
             approval_mode=ApprovalMode.deny_all,
             sandbox=sandbox,
@@ -124,8 +138,31 @@ class CodexBackend:
             developer_instructions=instructions,
         )
 
+    async def resolve_default(self):
+        if self.model or self.cli_default:
+            return
+        # The catalog's recommended model can differ from the operator's CLI configuration.
+        # An empty, read-only thread resolves the real default without starting a turn.
+        profile = ExecutionProfile("chat", self.workspace, False, "disabled", False, ephemeral=True)
+        thread = await self.client.thread_start(**self.options("", profile), ephemeral=True)
+        self.cli_default = (await thread.read()).thread.model
+
+    async def list_models(self):
+        await self.resolve_default()
+        return [
+            ModelInfo(
+                item.model,
+                tuple(level.reasoning_effort.value for level in item.supported_reasoning_efforts),
+                is_default=item.is_default,
+                default_effort=item.default_reasoning_effort.value,
+            )
+            for item in (await self.client.models()).data
+            if not item.hidden
+        ]
+
     async def thread_model(self, thread_id):
-        if thread_id:
+        cached = self.cache.get(thread_id)
+        if thread_id and not (cached and cached[2].model):
             try:
                 async with asyncio.timeout(3):
                     thread = (await AsyncThread(self.client, thread_id).read()).thread
@@ -133,7 +170,7 @@ class CodexBackend:
                         return thread.model
             except Exception as exc:
                 log.info("thread_model_unavailable type=%s", type(exc).__name__)
-        return self.model
+        return self.model or self.cli_default
 
     def remember(self, thread, instructions, profile):
         if not profile.ephemeral:
@@ -158,6 +195,8 @@ class CodexBackend:
         current = self.cache.get(tid)
         if current and current[1:] == (instructions, profile):
             return current[0]
+        if not profile.model and profile.lane != "scheduled":
+            await self.resolve_default()
         thread = await self.client.thread_resume(tid, **self.options(instructions, profile))
         return self.remember(thread, instructions, profile)
 
@@ -165,7 +204,9 @@ class CodexBackend:
         thread = await self.thread(thread_id, developer_instructions, profile)
         try:
             handle = await thread.turn(
-                prompt, effort=self.effort if profile.lane == "chat" else None
+                prompt,
+                model=self.turn_model(profile),
+                effort=profile.reasoning_effort(self.effort),
             )
             self.running[thread_id] = handle
             result = await collect(handle, events) if events else await handle.run()

@@ -1,9 +1,17 @@
 import asyncio
 import io
 import time
+from contextlib import suppress
 
 from telegram import InputFile
-from telegram.error import BadRequest, Conflict, InvalidToken, NetworkError, RetryAfter
+from telegram.error import (
+    BadRequest,
+    Conflict,
+    InvalidToken,
+    NetworkError,
+    RetryAfter,
+    TelegramError,
+)
 
 from yia.cluster.hub import Hosts
 from yia.core.models import SessionKey
@@ -16,6 +24,13 @@ from .host import HostCommands
 def address(key):
     chat, _, topic = key.external_id.partition(":")
     return dict(chat_id=int(chat), message_thread_id=int(topic) if topic and topic != "1" else None)
+
+
+def has_button(query):
+    markup = query.message.reply_markup
+    return markup and any(
+        button.callback_data == query.data for row in markup.inline_keyboard for button in row
+    )
 
 
 class TelegramAdapter(HostCommands):
@@ -48,18 +63,18 @@ class TelegramAdapter(HostCommands):
     async def send(self, key, text, **kwargs):
         return await self.bot.send_message(**address(key), text=text, parse_mode=None, **kwargs)
 
+    async def send_models(self, key, user, text, names):
+        markup = self.buttons.model_menu(key, user, names, self.settings.timeout)
+        await self.send(key, text, reply_markup=markup)
+
+    async def dismiss_model_menu(self, query):
+        with suppress(TelegramError):
+            await query.answer()
+            await query.edit_message_reply_markup(reply_markup=None)
+
     async def show_help(self, key, user, topic, query=None):
         if query:
-            markup = query.message.reply_markup
-            if (
-                not self.hosts.accepts_topic(key)
-                or not markup
-                or not any(
-                    button.callback_data == query.data
-                    for row in markup.inline_keyboard
-                    for button in row
-                )
-            ):
+            if not self.hosts.accepts_topic(key) or not has_button(query):
                 await query.answer("사용할 수 없는 도움말 버튼이에요.")
                 return
             await query.answer()
@@ -103,6 +118,14 @@ class TelegramAdapter(HostCommands):
         if query:
             if (query.data or "").startswith("help:"):
                 await self.show_help(key, user.id, query.data.removeprefix("help:"), query)
+            elif (query.data or "").startswith("model:"):
+                if has_button(query) and (
+                    name := self.buttons.take_model(key, user.id, query.data)
+                ):
+                    self.spawn(self.dismiss_model_menu(query))
+                    await self.hosts.dispatch(key, user.id, "model", name)
+                else:
+                    await query.answer("만료되었거나 권한이 없어요. /model 로 다시 선택하세요.")
             else:
                 await self.buttons.handle(query, key, user.id)
             return

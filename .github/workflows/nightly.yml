@@ -8,6 +8,8 @@ permissions:
 jobs:
   contract:
     runs-on: ubuntu-latest
+    outputs:
+      models_changed: ${{ steps.models.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,10 +17,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
+      - id: install
+        run: |
           python -m pip install --upgrade openai-codex claude-agent-sdk python-telegram-bot httpx croniter cryptography psutil pytest pytest-asyncio
           python -m pip install --no-deps -e .
-          python -m pytest -q
+      - uses: actions/cache@v4
+        with:
+          path: .watch/models.json
+          key: yia-models-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: yia-models-
+      - id: models
+        run: |
+          python scripts/watch_models.py
+          if test -s report.txt; then echo changed=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v4
+        if: steps.models.outputs.changed == 'true'
+        with:
+          name: model-report
+          path: report.txt
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m pytest -q
   watch:
     runs-on: ubuntu-latest
     outputs:
@@ -45,7 +63,10 @@ jobs:
           path: .watch
           key: yia-docs-${{ github.run_id }}
   issue:
-    if: always() && (needs.contract.result != 'success' || needs.watch.result != 'success' || needs.watch.outputs.changed == 'true')
+    if: >-
+      always() && github.ref_name == github.event.repository.default_branch &&
+      (needs.contract.result != 'success' || needs.watch.result != 'success' ||
+       needs.contract.outputs.models_changed == 'true' || needs.watch.outputs.changed == 'true')
     needs: [contract, watch]
     runs-on: ubuntu-latest
     permissions:
@@ -53,6 +74,11 @@ jobs:
       actions: read
       contents: read
     steps:
+      - if: needs.contract.outputs.models_changed == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: model-report
+          path: models
       - if: needs.watch.outputs.changed == 'true'
         uses: actions/download-artifact@v4
         with:
@@ -64,6 +90,7 @@ jobs:
           WATCH: ${{ needs.watch.result }}
         run: |
           echo "SDK $CONTRACT, docs $WATCH. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > body.txt
+          if test -f models/report.txt; then cat models/report.txt >> body.txt; fi
           if test -f report.txt; then cat report.txt >> body.txt; fi
           title="YIA nightly"
           if grep -q '^PRIORITY' body.txt || test "$CONTRACT" != success; then title="[우선 확인] $title"; fi
