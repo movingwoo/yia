@@ -11,17 +11,17 @@ jobs:
     outputs:
       models_changed: ${{ steps.models.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - id: install
         run: |
           python -m pip install --upgrade openai-codex claude-agent-sdk python-telegram-bot httpx croniter cryptography psutil pytest pytest-asyncio
           python -m pip install --no-deps -e .
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .watch/models.json
           key: yia-models-${{ github.run_id }}-${{ github.run_attempt }}
@@ -30,7 +30,7 @@ jobs:
         run: |
           python scripts/watch_models.py
           if test -s report.txt; then echo changed=true >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.models.outputs.changed == 'true'
         with:
           name: model-report
@@ -42,10 +42,10 @@ jobs:
     outputs:
       changed: ${{ steps.result.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: .watch
           key: yia-docs-${{ github.run_id }}
@@ -53,12 +53,12 @@ jobs:
       - run: python3 scripts/watch.py
       - id: result
         run: if test -s report.txt; then echo changed=true >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: report
           path: report.txt
           if-no-files-found: ignore
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: .watch
           key: yia-docs-${{ github.run_id }}
@@ -75,12 +75,12 @@ jobs:
       contents: read
     steps:
       - if: needs.contract.outputs.models_changed == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: model-report
           path: models
       - if: needs.watch.outputs.changed == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: report
       - env:
