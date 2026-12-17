@@ -59,12 +59,17 @@ class LocalTelegram:
 async def network(app, monkeypatch):
     monkeypatch.setattr(discovery, "DISCOVER", 0.16)
     monkeypatch.setattr(discovery, "INTERVAL", 0.05)
-    monkeypatch.setattr(discovery, "EXPIRE", 0.6)
+    # All hosts share one event loop here. Leave room for CI scheduling delays.
+    monkeypatch.setattr(discovery, "EXPIRE", 2.0)
     names = ("mac", "linux1", "linux2")
     net = NS(active=set(), owners=[], overlap=False, offsets={}, updates=asyncio.Queue(), sent=[])
     endpoints = {}
     with ExitStack() as stack:
         for name in names:
+            # Keep first-time migrations and key generation outside the election window.
+            root = app.tmp_path / name
+            SQLite(root / "data.db").close()
+            tls.ensure_local(root / "tls")
             sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
             sock.bind(("127.0.0.1", 0))
             endpoints[name] = sock.getsockname()
@@ -127,11 +132,15 @@ async def network(app, monkeypatch):
 async def test_three_nodes_take_over_in_join_order_and_rejoin_last(network):
     n = network
     mac = n.start("mac")
-    await eventually(lambda: n.active == {"mac"})
+    await eventually(lambda: "mac" in n.offsets)
     linux1 = n.start("linux1")
-    await eventually(lambda: linux1.control.adapter and linux1.control.adapter.link)
+    await eventually(
+        lambda: isinstance(linux1.control.adapter, Worker) and linux1.control.adapter.link
+    )
     linux2 = n.start("linux2")
-    await eventually(lambda: linux2.control.adapter and linux2.control.adapter.link)
+    await eventually(
+        lambda: isinstance(linux2.control.adapter, Worker) and linux2.control.adapter.link
+    )
     owner, report = await n.send(40, "/hosts")
     assert owner == "mac" and "마스터" in report and "슬레이브 2순위" in report
     assert report.index("linux1") < report.index("linux2")
