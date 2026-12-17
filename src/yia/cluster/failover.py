@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import time
-from dataclasses import replace
 from pathlib import Path
 
 from telegram.error import NetworkError
@@ -13,6 +12,7 @@ from .replica import Replica
 
 log = logging.getLogger(__name__)
 POLL_LIMIT = 30
+CERT_CHECK_INTERVAL = 12 * 3600
 
 
 class Failover:
@@ -56,21 +56,25 @@ class Failover:
     async def run(self, shutdown):
         group = self.discovery
         await group.open()
-        renew = time.monotonic() + 12 * 3600
+        renew = time.monotonic() + CERT_CHECK_INTERVAL
         stop = asyncio.create_task(shutdown.wait())
+        changed = asyncio.create_task(group.changed.wait())
         candidate = None
-        candidate_since = 0.0
+        start_at = 0.0
         self.checked = time.time()
         try:
             while not shutdown.is_set():
+                if changed.done():
+                    group.changed.clear()
+                    changed = asyncio.create_task(group.changed.wait())
                 now = time.monotonic()
                 # A sleeping laptop must not resume an expired master role.
                 stalled = not 0 <= time.time() - self.checked < discovery.EXPIRE
                 if now >= renew:
                     if tls.ensure_local(self.root):
                         await self.stop_role()
-                        group.me = replace(group.me, cert=tls.read_cert(self.root / "local.crt"))
-                    renew = now + 12 * 3600
+                        group.renew(tls.read_cert(self.root / "local.crt"))
+                    renew = now + CERT_CHECK_INTERVAL
                 if stalled and not group.conflict:
                     await self.stop_role()
                     group.rejoin()
@@ -93,12 +97,15 @@ class Failover:
                 nodes = group.tick()
                 self.known.update((n.host, n.cert) for n in nodes)
                 leader = nodes[0] if nodes else None
-                if self.leader and self.leader != leader:
+                switching = self.leader is not None and self.leader != leader
+                if switching:
                     await self.stop_role()
                 if leader != candidate:
-                    candidate, candidate_since = leader, now
+                    candidate = leader
+                    start_at = now if switching else now + min(1.0, discovery.INTERVAL)
                 # Give the other hosts a round to observe our rank and certificate.
-                if leader and not self.task and now - candidate_since >= discovery.INTERVAL:
+                # An already ranked slave takes over at expiry without another heartbeat delay.
+                if leader and not self.task and now >= start_at:
                     self.start_role(nodes, shutdown)
                 if group.master:
                     if now - self.adapter.last_poll > POLL_LIMIT:
@@ -108,14 +115,21 @@ class Failover:
                         group.ready += POLL_LIMIT
                     else:
                         self.adapter.hosts.roster(nodes)
-                group.announce()
-                waiting = [stop, self.task] if self.task else [stop]
+                deadline = group.schedule()
+                waiting = [stop, changed]
+                if self.task:
+                    waiting.append(self.task)
+                elif leader:
+                    deadline = min(deadline, start_at)
                 await asyncio.wait(
-                    waiting, timeout=discovery.INTERVAL, return_when=asyncio.FIRST_COMPLETED
+                    waiting,
+                    timeout=max(0, deadline - time.monotonic()),
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
             return 0
         finally:
             self.discovery.transport.close()
             stop.cancel()
-            await asyncio.gather(stop, return_exceptions=True)
+            changed.cancel()
+            await asyncio.gather(stop, changed, return_exceptions=True)
             await self.stop_role()

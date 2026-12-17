@@ -132,7 +132,8 @@ class Worker(HostCommands):
     async def connect(self, shutdown, root):
         cfg = self.settings
         delay = 1
-        refresh = tls.ensure_local(root)
+        # In auto mode the election controller must announce every certificate renewal.
+        refresh = self.master is None and tls.ensure_local(root)
         while not shutdown.is_set():
             link = None
             try:

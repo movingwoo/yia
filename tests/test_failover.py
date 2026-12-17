@@ -4,15 +4,17 @@ import asyncio
 import socket
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
 
 import pytest
 from conftest import Fake, message
+from cryptography.hazmat.primitives import serialization
 from telegram.error import Conflict
 
 from yia.adapters.telegram import TelegramAdapter
 from yia.backends.factory import BackendRegistry
-from yia.cluster import discovery, tls
+from yia.cluster import discovery, failover, tls
 from yia.cluster.failover import Failover
 from yia.cluster.replica import Replica
 from yia.cluster.worker import Worker
@@ -178,6 +180,45 @@ async def test_conflict_yields_instead_of_fighting_another_poller(network):
     linux = n.start("linux1")
     await eventually(lambda: n.active == {"linux1"} and "mac" in linux.control.adapter.hosts.peers)
     assert n.owners == ["mac", "linux1"] and not n.overlap
+
+
+async def test_live_certificate_renewal_reconnects_both_roles(network, monkeypatch):
+    monkeypatch.setattr(failover, "CERT_CHECK_INTERVAL", 0.2)
+    n = network
+    mac = n.start("mac")
+    await eventually(lambda: "mac" in n.offsets)
+    linux = n.start("linux1")
+    await eventually(lambda: "linux1" in mac.control.adapter.hosts.peers)
+    original = tls.ensure_local
+    pending = set()
+
+    def ensure_local(root):
+        if root not in pending:
+            return original(root)
+        pending.remove(root)
+        key = serialization.load_pem_private_key((root / "local.key").read_bytes(), password=None)
+        cert = tls.issue(key, datetime.now(UTC) + timedelta(minutes=1))
+        tls.atomic_write(root / "local.crt", cert.public_bytes(serialization.Encoding.PEM))
+        return True
+
+    monkeypatch.setattr(tls, "ensure_local", ensure_local)
+    for node in (linux, mac):
+        pending.add(node.control.root)
+        await eventually(lambda current=node: current.control.discovery.me.revision == 1)
+        await eventually(
+            lambda: (
+                isinstance(mac.control.adapter, TelegramAdapter)
+                and "linux1" in mac.control.adapter.hosts.peers
+                and mac.control.adapter.hosts.peers["linux1"].link.peer
+                == linux.control.discovery.me.cert
+                and isinstance(linux.control.adapter, Worker)
+                and linux.control.adapter.link
+                and linux.control.adapter.link.peer == mac.control.discovery.me.cert
+            )
+        )
+    assert n.active == {"mac"} and not n.overlap
+    assert "선택" in (await n.send(61, "/host linux1"))[1]
+    assert await n.send(62, "renewed") == ("mac", "answer renewed")
 
 
 @pytest.mark.parametrize(
