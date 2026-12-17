@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.." || exit 0
 env_file=.env
 if [ ! -r "$env_file" ]; then
   if [ ! -r data/tls/worker.json ]; then
-    echo "Missing .env" >&2
+    echo "Missing .env. Run .venv/bin/yia sync-env and fill in the required settings." >&2
     exit 0
   fi
   env_file=/dev/null
