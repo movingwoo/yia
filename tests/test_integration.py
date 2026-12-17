@@ -151,6 +151,7 @@ async def test_codex_local_app_server_unauthed_profiles(tmp_path, monkeypatch):
             monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('model = "gpt-5.5"\n')
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
@@ -159,6 +160,10 @@ async def test_codex_local_app_server_unauthed_profiles(tmp_path, monkeypatch):
         async with asyncio.timeout(15):
             with pytest.raises(ProviderUnavailable):
                 await backend.start()
+            catalog = await backend.list_models()
+            assert any(model.efforts for model in catalog)
+            assert await backend.thread_model(None) == "gpt-5.5"
+            assert not backend.cache
             for lane in ("chat", "work", "scheduled"):
                 profile = ExecutionProfile(
                     lane,

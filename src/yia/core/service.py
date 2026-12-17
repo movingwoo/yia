@@ -23,6 +23,10 @@ from .ports import BrainBackend, Conversations, TurnEvents
 log = logging.getLogger(__name__)
 
 
+def model_key(route):
+    return f"model:{route.provider}:{route.key.channel}:{route.key.external_id}"
+
+
 @dataclass
 class Pressure:
     reading: float | None = None
@@ -95,6 +99,84 @@ class ConversationService:
             return None
         return session
 
+    def _profile(self, route):
+        # Resolve after routing, including one-off retries and temporary DM work threads.
+        profile = route.profile
+        if route.key.channel == "telegram" and (choice := self.store.state(model_key(route))):
+            model, _, effort = choice.partition(" ")
+            return replace(profile, model=model, effort=effort or None)
+        return profile
+
+    async def _model_summary(self, route, tid, default=None):
+        profile = self._profile(route)
+        backend = self.registry.providers.get(route.provider)
+        model = profile.model
+        effort = profile.reasoning_effort(backend.effort if backend else None)
+        if not model and backend:
+            model = self.pressure[route.provider, tid].model if tid else None
+            model = model or await backend.thread_model(tid) or default
+        return f"모델 {model or 'CLI 기본값 (미확인)'}\n추론 강도 {effort or 'CLI 기본값'}"
+
+    async def list_models(self, provider: str):
+        async with asyncio.timeout(15), self.registry.acquire(provider) as backend:
+            return await backend.list_models()
+
+    async def models(self, route: Route, args: str) -> tuple[str, list[str]]:
+        async with self.locks[route.key]:
+            session = self._session(route)
+            tid = session.thread_id if session else None
+            parts = args.split()
+            if parts == ["default"]:
+                self.store.set_state(model_key(route), None)
+                if tid:
+                    self.pressure[route.provider, tid].model = None
+                current = await self._model_summary(route, None)
+                return f"기본 모델과 추론 강도로 복구했어요.\n{current}", []
+            if len(parts) > 2 or parts[:1] == ["default"]:
+                raise Refused("/model <모델명> [추론 강도] 또는 /model default")
+            try:
+                models = await self.list_models(route.provider)
+            except Exception as exc:
+                log.warning(
+                    "models_unavailable provider=%s type=%s", route.provider, type(exc).__name__
+                )
+                models = []
+            if not models:
+                current = await self._model_summary(route, tid)
+                message = "모델 목록을 가져오지 못했어요. 로그인과 백엔드 설정을 확인하세요."
+                if parts:
+                    raise Refused(message)
+                return f"{current}\n{message}", []
+            if parts:
+                item = next((m for m in models if parts[0] in (m.name, m.alias)), None)
+                if item is None:
+                    raise Refused("사용할 수 없는 모델이에요. /model 로 목록을 확인하세요.")
+                if len(parts) == 2 and parts[1] not in item.efforts:
+                    levels = ", ".join(item.efforts) or "직접 지정 불가"
+                    raise Refused(f"{item.name}의 추론 강도 · {levels}")
+                effort = parts[1] if len(parts) == 2 else item.default_effort
+                choice = item.name + (f" {effort}" if effort else "")
+                self.store.set_state(model_key(route), choice)
+                return "다음 요청부터 적용해요.\n" + await self._model_summary(route, tid), []
+            default = next((m.name for m in models if m.is_default), None)
+            lines = [await self._model_summary(route, tid, default)]
+            profile = self._profile(route)
+            if profile.model and not any(
+                item.name == profile.model
+                and (not profile.effort or profile.effort in item.efforts)
+                for item in models
+            ):
+                lines.append(
+                    "저장한 모델 또는 추론 강도가 목록에 없어요. 다시 선택하거나 /model default 를 사용하세요."
+                )
+            lines.append("")
+            for item in models:
+                alias = f" ({item.alias})" if item.alias else ""
+                efforts = " · " + ", ".join(item.efforts) if item.efforts else ""
+                lines.append(f"{item.name}{alias}{efforts}")
+            lines.extend(["", "/model <모델명> [추론 강도]", "/model default · 기본값 복구"])
+            return "\n".join(lines), [m.name for m in models]
+
     async def turn(
         self, route: Route, prompt: str, events: TurnEvents | None = None
     ) -> TurnOutcome:
@@ -107,7 +189,7 @@ class ConversationService:
             outcome, thread, compacted = "error", "unknown", False
             try:
                 async with self.registry.acquire(route.provider) as backend:
-                    profile = route.profile
+                    profile = self._profile(route)
                     if profile.lane == "work" and (
                         self.paused
                         or not events
@@ -256,9 +338,9 @@ class ConversationService:
                 usage = f"{reading:.1%}" if reading is not None else "측정 전"
                 if not provider or not provider.capabilities.context_usage:
                     usage = "지원 안 함"
-                model = state.model or (await provider.thread_model(tid) if provider else None)
+                model = await self._model_summary(route, tid)
                 return (
-                    f"{route.profile.lane} / {route.provider}\n모델 {model or 'CLI 기본값 (미확인)'}"
+                    f"{route.profile.lane} / {route.provider}\n{model}"
                     f"\n스레드 {tid or '없음'}\n컨텍스트 {usage}"
                 )
             if command == "compact":
@@ -269,7 +351,7 @@ class ConversationService:
                         return "수동 압축 미지원. 자동 압축을 사용해요."
                     if await backend.compact(
                         session.thread_id,
-                        profile=route.profile,
+                        profile=self._profile(route),
                         developer_instructions=self.instructions(),
                     ):
                         state = self.pressure[route.provider, session.thread_id]

@@ -33,6 +33,15 @@ class SessionKey:
 
 
 @dataclass(frozen=True, slots=True)
+class ModelInfo:
+    name: str
+    efforts: tuple[str, ...] = ()
+    alias: str | None = None
+    is_default: bool = False
+    default_effort: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionProfile:
     lane: Lane
     cwd: Path
@@ -43,10 +52,17 @@ class ExecutionProfile:
     trusted_edits: bool = False
     ephemeral: bool = False
     dm: bool = False
+    model: str | None = None
+    effort: str | None = None
 
     @property
     def browse(self):
         return self.dm and self.lane == "chat"
+
+    def reasoning_effort(self, chat_default):
+        if self.model:
+            return self.effort
+        return chat_default if self.lane == "chat" else None
 
 
 @dataclass(frozen=True, slots=True)

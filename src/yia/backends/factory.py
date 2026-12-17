@@ -60,7 +60,10 @@ def build_registry(settings):
             from .claude import ClaudeBackend
 
             providers[name] = ClaudeBackend(
-                settings.base, config.model, approval_timeout=settings.timeout
+                settings.base,
+                config.model,
+                approval_timeout=settings.timeout,
+                effort=config.reasoning_effort,
             )
     return BackendRegistry(
         providers, {name: item.max_concurrent for name, item in settings.providers.items()}

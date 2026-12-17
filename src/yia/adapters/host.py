@@ -153,6 +153,16 @@ class HostCommands:
                     await self.deliver(key, usage_report(self.router.store, self.settings.timezone))
                 elif command == "use":
                     await self.send(key, self.router.switch(key, args))
+                elif command == "model":
+                    reply, models = await self.service.models(route, args)
+                    reply = f"[{self.settings.host}] {route.provider}\n{reply}"
+                    if models and len(models) <= 99 and len(reply) <= 4096:
+                        await self.send_models(key, user, reply, models)
+                    else:
+                        if args:
+                            self.leave(key)
+                            await self.cancel_buttons(key)
+                        await self.deliver(key, reply)
                 elif command:
                     reply = await self.service.command(route, command, args)
                     if command == "status":
@@ -162,9 +172,6 @@ class HostCommands:
                             reply += "\n수정·명령 " + (
                                 "무승인 (YOLO)" if self.settings.yolo else "승인 요청"
                             )
-                            config = self.settings.providers.get(route.provider)
-                            if config and route.provider == "codex":
-                                reply += f"\n대화 추론 강도 {config.reasoning_effort}"
                         if self.service.paused:
                             reply += "\nwork 비활성화"
                         if not self.service.registry.available(route.provider):

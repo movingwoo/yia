@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import secrets
 import ssl
 from collections import Counter
@@ -29,6 +30,7 @@ OPTIONS = {
 class Delivery:
     key: SessionKey
     user: int
+    command: str
     message: object | None = None
 
 
@@ -39,7 +41,7 @@ class Remote:
 
     async def execute(self, key, user, command, text):
         ticket = secrets.token_hex(16)
-        self.active[ticket] = Delivery(key, user)
+        self.active[ticket] = Delivery(key, user, command)
         try:
             await self.link.call(
                 "execute",
@@ -63,7 +65,19 @@ class Remote:
             return
         delivery = self.active[ticket]
         key = delivery.key
-        if op == "send":
+        if op == "send" and options is not None:
+            if (
+                delivery.command != "model"
+                or not isinstance(options, list)
+                or not 1 <= len(options) <= 99
+                or not all(
+                    isinstance(name, str) and re.fullmatch(r"[\w.\[\]-]{1,128}", name, re.ASCII)
+                    for name in options
+                )
+            ):
+                raise ValueError
+            await self.ui.send_models(key, delivery.user, text, options)
+        elif op == "send":
             delivery.message = await self.ui.send(key, text)
         elif op == "edit":
             await delivery.message.edit_text(text)

@@ -40,6 +40,9 @@ class Worker(HostCommands):
         await self.link.call("send", ticket=ticket.get(), text=text)
         return Message(self.link)
 
+    async def send_models(self, key, user, text, names):
+        await self.link.call("send", ticket=ticket.get(), text=text, options=names)
+
     async def document(self, key, text):
         await self.link.call("document", ticket=ticket.get(), text=text)
 

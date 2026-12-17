@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "cron"
+      cronjob: "27 18 * * *"
+    allow:
+      - dependency-name: "openai-codex"
+      - dependency-name: "claude-agent-sdk"
+    groups:
+      model-sdks:
+        patterns:
+          - "openai-codex"
+          - "claude-agent-sdk"
+    open-pull-requests-limit: 1

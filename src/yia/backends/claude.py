@@ -6,7 +6,7 @@ from uuid import uuid4
 import claude_agent_sdk as sdk
 
 from yia import workspace
-from yia.core.models import ProviderUnavailable, TurnInterrupted, TurnOutcome
+from yia.core.models import ModelInfo, ProviderUnavailable, TurnInterrupted, TurnOutcome
 from yia.core.ports import BackendCapabilities
 
 from .permissions import claude_work
@@ -31,10 +31,14 @@ class ClaudeBackend:
     provider_id = "claude"
     capabilities = BackendCapabilities(False, True, True, True)
 
-    def __init__(self, base, model="", client_factory=sdk.ClaudeSDKClient, approval_timeout=600):
+    def __init__(
+        self, base, model="", client_factory=sdk.ClaudeSDKClient, approval_timeout=600, effort=None
+    ):
         self.approval_timeout = approval_timeout
         self.base = base
         self.model = model or None
+        self.cli_default = None
+        self.effort = effort
         self.client_factory = client_factory
         self.active = {}
         self.stopped = set()
@@ -75,11 +79,45 @@ class ClaudeBackend:
     async def create_thread(self, *, developer_instructions, profile):
         return "pending-" + str(uuid4())
 
+    async def list_models(self):
+        options = sdk.ClaudeAgentOptions(
+            cli_path=CLI,
+            setting_sources=[],
+            strict_mcp_config=True,
+            tools=[],
+            permission_mode="dontAsk",
+            env={"DISABLE_AUTOUPDATER": "1"},
+            extra_args={"no-session-persistence": None},
+        )
+        async with self.client_factory(options=options) as client:
+            info = await client.get_server_info()
+        entries = (info or {}).get("models", [])
+        self.cli_default = next(
+            (item.get("resolvedModel") for item in entries if item["value"] == "default"), None
+        )
+        models = {}
+        for item in entries:
+            value = item["value"]
+            name = item.get("resolvedModel") or value
+            if name == "default" or (value == "default" and name in models):
+                continue
+            alias = None if value in ("default", name) else value
+            models[name] = ModelInfo(
+                name,
+                tuple(item.get("supportedEffortLevels") or ())
+                if item.get("supportsEffort", True)
+                else (),
+                alias=alias,
+                is_default=name == self.cli_default,
+            )
+        return list(models.values())
+
     def options(self, thread_id, instructions, profile, events=None):
         fresh = thread_id.startswith("pending-")
         common = dict(
             cli_path=CLI,
-            model=self.model,
+            model=profile.model or self.model,
+            effort=profile.reasoning_effort(self.effort),
             setting_sources=[],
             strict_mcp_config=True,
             cwd=profile.cwd,
@@ -109,7 +147,7 @@ class ClaudeBackend:
         )
 
     async def thread_model(self, thread_id):
-        return self.model
+        return self.model or self.cli_default
 
     async def run_turn(self, thread_id, prompt, *, developer_instructions, profile, events=None):
         options = self.options(thread_id, developer_instructions, profile, events)

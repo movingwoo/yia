@@ -99,7 +99,7 @@ class Provider:
     enabled: bool = True
     model: str = ""
     max_concurrent: int = 1
-    reasoning_effort: str = "low"
+    reasoning_effort: str | None = None
 
 
 def providers(env):
@@ -113,13 +113,17 @@ def providers(env):
     for name, info in raw["providers"].items():
         if name not in {"codex", "claude"} or not isinstance(info, dict):
             raise ValueError("알 수 없는 백엔드")
-        item = Provider(**info)
+        defaults = {"reasoning_effort": "low"} if name == "codex" else {}
+        item = Provider(**(defaults | info))
+        efforts = {"low", "medium", "high", "xhigh", "max"}
+        if name == "codex":
+            efforts.update({"minimal", "ultra", "persistent"})
         if (
             type(item.enabled) is not bool
             or type(item.max_concurrent) is not int
             or item.max_concurrent < 1
             or not isinstance(item.model, str)
-            or item.reasoning_effort not in {"minimal", "low", "medium", "high", "xhigh"}
+            or (item.reasoning_effort is not None and item.reasoning_effort not in efforts)
         ):
             raise ValueError("백엔드 설정 오류")
         if item.enabled:
