@@ -9,6 +9,7 @@ from dataclasses import replace
 from yia.core.models import ProviderUnavailable, Refused, SessionKey, TurnInterrupted
 from yia.health.metrics import usage_report
 from yia.scheduler.jobs import Jobs
+from yia.workspace import proposal
 
 from .work import WorkEvents, mask
 
@@ -70,7 +71,17 @@ class HostCommands:
                 return
 
     async def run_prompt(self, route, text, user):
-        events = WorkEvents(self, route, user) if route.profile.lane == "work" else None
+        if route.profile.browse:
+            answer = await self.service.turn(route, text)
+            if not answer.work:
+                await self.deliver(route.key, mask(answer.text, assignments=False))
+                return
+            route = self.router.workspace_work(route, answer.work.folder)
+            text = f"{text}\n\n대화에서 정리한 작업 범위\n{answer.work.task}"
+        await self.run_turn(route, text, user)
+
+    async def run_turn(self, route, text, user):
+        events = WorkEvents(self, route, user, text) if route.profile.lane == "work" else None
         try:
             result = await self.service.turn(route, text, events)
         except Exception:
@@ -128,7 +139,14 @@ class HostCommands:
                     await self.send(key, self.router.bind(key, args if command == "bind" else None))
                     return
                 route = self.router.resolve(key, selected=selected)
-                if command in {"jobs", "job", "remind"}:
+                if command == "work":
+                    match = re.fullmatch(r'(?:"([^"]+)"|(\S+))\s+(.+)', args, re.S)
+                    if not match:
+                        raise Refused("예시 /work notes-app 테스트 추가")
+                    request = proposal({"folder": match[1] or match[2], "task": match[3]})
+                    work = self.router.workspace_work(route, request.folder)
+                    await self.run_turn(work, request.task, user)
+                elif command in {"jobs", "job", "remind"}:
                     reply = Jobs(self.settings, self.router.store).command(command, args)
                     await self.deliver(key, reply)
                 elif command == "usage":
@@ -139,6 +157,14 @@ class HostCommands:
                     reply = await self.service.command(route, command, args)
                     if command == "status":
                         reply = f"[{self.settings.host}] " + reply
+                        if route.profile.browse:
+                            reply += f"\n탐색 경로 {route.profile.cwd}"
+                            reply += "\n수정·명령 " + (
+                                "무승인 (YOLO)" if self.settings.yolo else "승인 요청"
+                            )
+                            config = self.settings.providers.get(route.provider)
+                            if config and route.provider == "codex":
+                                reply += f"\n대화 추론 강도 {config.reasoning_effort}"
                         if self.service.paused:
                             reply += "\nwork 비활성화"
                         if not self.service.registry.available(route.provider):

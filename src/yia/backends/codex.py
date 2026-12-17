@@ -5,8 +5,9 @@ import subprocess
 import time
 from collections import OrderedDict
 
-from openai_codex import ApprovalMode, AsyncCodex, CodexConfig, Sandbox
+from openai_codex import ApprovalMode, AsyncCodex, AsyncThread, CodexConfig, Sandbox
 
+from yia import workspace
 from yia.core.models import ProviderUnavailable, TurnInterrupted, TurnOutcome
 from yia.core.ports import BackendCapabilities
 
@@ -83,27 +84,56 @@ class CodexBackend:
 
     def options(self, instructions, profile):
         write = profile.lane == "work" and profile.writable and profile.approvals
+        sandbox = Sandbox.read_only
+        base = None if write else self.base
         config = {
             "web_search": profile.web_search,
             "features": {"shell_tool": write, "unified_exec": write, "shell_snapshot": False},
         }
-        if write:
+        if write and profile.dm:
+            # A legacy sandbox override supersedes the named profile, including read restrictions.
+            sandbox = None
+            config.update(workspace.codex_permissions(profile.cwd))
+        elif write:
+            sandbox = Sandbox.workspace_write
             config["sandbox_workspace_write"] = {
                 "network_access": False,
                 "exclude_tmpdir_env_var": True,
                 "exclude_slash_tmp": True,
                 "writable_roots": [],
             }
+        if profile.browse:
+            # Codex sends changed base instructions to existing threads on resume.
+            base = self.base + "\n" + workspace.INSTRUCTIONS
+            config["mcp_servers"] = {
+                workspace.SERVER: {
+                    **workspace.server_config(profile.cwd),
+                    "required": True,
+                    "enabled_tools": list(workspace.TOOLS),
+                    "default_tools_approval_mode": "approve",
+                }
+            }
         return dict(
             cwd=str(profile.cwd),
             model=self.model,
             model_provider="openai",
             approval_mode=ApprovalMode.deny_all,
-            sandbox=Sandbox.workspace_write if write else Sandbox.read_only,
+            sandbox=sandbox,
             config=config,
-            base_instructions=None if write else self.base,
+            base_instructions=base,
             developer_instructions=instructions,
         )
+
+    async def thread_model(self, thread_id):
+        if thread_id:
+            try:
+                async with asyncio.timeout(3):
+                    thread = (await AsyncThread(self.client, thread_id).read()).thread
+                    if thread.model:
+                        return thread.model
+            except Exception as exc:
+                log.info("thread_model_unavailable type=%s", type(exc).__name__)
+        return self.model
 
     def remember(self, thread, instructions, profile):
         if not profile.ephemeral:
@@ -154,9 +184,21 @@ class CodexBackend:
         if status != "completed":
             classify(str(result.error))
         text = clean(result.final_response)
+        work = None
+        if profile.browse:
+            for entry in getattr(result, "items", ()):
+                item = entry.root
+                if (
+                    item.type == "mcpToolCall"
+                    and item.server == workspace.SERVER
+                    and item.tool == "request_work"
+                    and item.status.value == "completed"
+                    and item.result is not None
+                ):
+                    work = workspace.proposal(item.arguments)
         usage = result.usage
         if not usage:
-            return TurnOutcome(text)
+            return TurnOutcome(text, work=work)
         # The SDK reports cumulative thread counters and the last model request.
         current = tuple(
             getattr(usage.total, k)
@@ -171,7 +213,11 @@ class CodexBackend:
             else (usage.last.input_tokens, usage.last.cached_input_tokens, usage.last.output_tokens)
         )
         return TurnOutcome(
-            text, *counts, usage.model_context_window, context_tokens=usage.last.input_tokens
+            text,
+            *counts,
+            usage.model_context_window,
+            context_tokens=usage.last.input_tokens,
+            work=work,
         )
 
     async def interrupt(self, thread_id):

@@ -12,6 +12,7 @@ dependencies = [
     "cryptography==51.0.1",
   "httpx==0.28.1",
   "claude-agent-sdk==0.2.194",
+  "mcp==2.3.0",
   "openai-codex==0.177.4",
   "psutil==7.2.2",
   "python-telegram-bot==22.8",

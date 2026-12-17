@@ -48,6 +48,7 @@ async def test_help_available_without_selected_server(app):
         "/host",
         "/wake",
         "/projects",
+        "/work",
         "/bind",
         "/unbind",
         "/jobs",
@@ -112,6 +113,8 @@ async def test_help_respects_owner_chat_and_group_target(app):
     assert "/host@yia_bot" in group["text"] and "/pair" not in group["text"]
     work = await ask(app, "/help@yia_bot work", chat=-123, topic=5)
     assert "/bind@yia_bot notes-app" in work["text"]
+    assert "/work@" not in work["text"]
+    assert "/work notes-app 로그인 테스트 추가해줘" in snippets(await ask(app, "/help work"))
 
 
 async def test_help_callback_cannot_replace_approval_message(app):

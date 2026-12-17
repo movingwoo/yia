@@ -16,7 +16,8 @@
 | `YIA_PAIR_OWNER_ID` | 등록·해제 권한을 가진 허용 사용자의 숫자 ID. 허용 사용자가 한 명이면 자동 지정됩니다. |
 | `YIA_PROVIDERS_FILE`, `YIA_PROJECTS_FILE` | 호스트별 백엔드와 프로젝트 TOML |
 | `YIA_BASE_INSTRUCTIONS_FILE`, `YIA_PERSONA_FILE` | 기본 지시문과 개인 페르소나 |
-| `YIA_WORKSPACE_DIR` | 일반 채팅의 작업 폴더. 비우면 `runtime/workspace`를 사용합니다. 절대 경로, `~`로 시작하는 경로, 저장소 루트 기준 상대 경로를 지원하며 폴더가 없으면 기동 시 생성합니다. |
+| `YIA_WORKSPACE_DIR` | DM에서 탐색할 폴더. 비우면 `runtime/workspace`를 사용합니다. 절대 경로, `~`로 시작하는 경로, 저장소 루트 기준 상대 경로를 지원하며 폴더가 없으면 기동 시 생성합니다. 홈 전체와 그 상위 경로는 지정할 수 없습니다. |
+| `YIA_YOLO` | 기본 `false`. `true`면 이 서버에서 허용된 모든 사용자의 DM 작업이 Telegram 승인 없이 진행됩니다. [작업 승인과 위험](security.md#작업-승인)을 확인하세요. |
 | `YIA_WEB_SEARCH` | live, cached, indexed, disabled. Claude는 활성과 비활성만 구분합니다. |
 | `YIA_APPROVAL_TIMEOUT_SECONDS`, `YIA_COMPACT_THRESHOLD` | 승인 만료 600초, 자동 압축 임계치 0.75 |
 | `YIA_TIMEZONE`, `YIA_JOB_GRACE_MINUTES` | 기본 Asia/Seoul, 보충 실행 유예 30분 |
@@ -28,7 +29,13 @@
 
 Linux와 macOS 모두 단순한 한 줄 `KEY=value` 형식을 사용하세요. launchd 래퍼는 셸 코드나 변수 치환을 실행하지 않습니다. 인증값을 명령 인수나 로그에 넣지 마세요.
 
-`YIA_WORKSPACE_DIR`을 바꾼 뒤 봇을 재시작하세요. 작업 경로가 달라진 일반 채팅은 다음 대화에서 기존 스레드를 보관하고 새 스레드를 시작합니다. 일반 채팅의 읽기 전용 정책은 유지됩니다. 예약 작업은 계속 `runtime/jobs`를 사용하고 프로젝트 작업은 `projects.toml`의 경로를 따릅니다.
+### DM에서 소스 확인과 수정
+
+각 서버에서 `YIA_WORKSPACE_DIR`을 소스가 있는 전용 폴더로 지정하세요. 예를 들어 `YIA_WORKSPACE_DIR=/home/yia/work`이면 `/work notes-app 테스트 추가해줘`의 작업 경로는 `/home/yia/work/notes-app`입니다. 작업 폴더 자체가 프로젝트라면 `/work . 테스트 추가해줘`를 사용합니다. 공백이 있는 폴더는 `/work "notes app" 테스트 추가해줘`처럼 씁니다. 실행 중인 YIA 저장소나 이를 포함하는 폴더에는 작업을 지시할 수 없습니다.
+
+설정을 변경한 서버에서 봇을 재시작합니다. `/host`로 선택한 서버를 보고 `/status`로 경로, 승인 설정과 모델을 확인합니다. Codex는 스레드의 모델명과 일반 대화 추론 강도, Claude는 최근 응답 모델명을 표시합니다. 조회한 이름이 없으면 `config/providers.toml`의 모델명 또는 `CLI 기본값 (미확인)`을 표시합니다. 모델을 고정하려면 해당 백엔드의 `model` 값을 지정하고 재시작합니다.
+
+DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인해줘”, “그 부분 수정해줘”처럼 이어서 요청할 수 있습니다. 모델이 수정 요청을 인식하지 못한다면 `/work`로 직접 지정하세요. 작업마다 별도 임시 스레드를 사용하며 기존 DM 대화는 계속 유지됩니다. 작업 경로가 달라진 일반 채팅은 다음 대화에서 기존 스레드를 보관하고 새 스레드를 시작합니다. 예약은 `runtime/jobs`, 그룹 프로젝트 토픽은 `projects.toml`의 경로를 사용합니다.
 
 ### 환경 설정 동기화
 
@@ -63,7 +70,7 @@ Linux와 macOS 모두 단순한 한 줄 `KEY=value` 형식을 사용하세요. l
 ### Telegram 연결
 
 1. DM에서 `/hosts`로 접속 상태를 확인하고 `/host mac`처럼 서버를 선택한 다음 `/status`로 확인합니다. 같은 토큰으로 여러 프로세스가 Telegram을 폴링하지 않도록 합니다.
-2. 토픽별 서버 선택이나 프로젝트 작업을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다.
+2. 그룹에서 토픽별 서버 선택이나 프로젝트 연결을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다.
 3. 작업할 토픽에서 `/host@봇이름 mac`처럼 서버를 선택합니다. 알림 전용 토픽은 제외합니다. 프로젝트 연결은 서버가 각각 보관하므로 서버 전환 후 `/status@봇이름`을 확인하세요.
 4. 테스트 가능한 별도 Git 저장소를 `config/projects.toml`에 절대 경로로 등록하고 재시작합니다. 토픽에서 `/bind@봇이름 프로젝트명`을 보냅니다. 처음에는 실서비스 키가 없는 폐기 가능한 저장소를 사용합니다.
 5. 예약은 한 호스트에만 등록합니다. 알림 대상은 등록 당시 값입니다. 변경한 경우 기존 예약의 대상을 확인하고 필요한 예약을 다시 만드세요.

@@ -42,6 +42,11 @@ class ExecutionProfile:
     auto_allow: tuple[str, ...] = ("Read", "Grep", "Glob")
     trusted_edits: bool = False
     ephemeral: bool = False
+    dm: bool = False
+
+    @property
+    def browse(self):
+        return self.dm and self.lane == "chat"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +71,12 @@ class StoredSession:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkRequest:
+    folder: str
+    task: str
+
+
+@dataclass(frozen=True, slots=True)
 class TurnOutcome:
     text: str
     input_tokens: int | None = None
@@ -74,6 +85,8 @@ class TurnOutcome:
     model_context_window: int | None = None
     thread_id: str | None = None
     context_tokens: int | None = None
+    work: WorkRequest | None = None
+    model: str | None = None
 
     @property
     def occupancy(self) -> float | None:

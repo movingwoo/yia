@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import claude_agent_sdk as sdk
 
+from yia import workspace
 from yia.core.models import ProviderUnavailable, TurnInterrupted, TurnOutcome
 from yia.core.ports import BackendCapabilities
 
@@ -93,14 +94,22 @@ class ClaudeBackend:
                 system_prompt={"type": "preset", "preset": "claude_code", "append": instructions},
             )
         web = ["WebSearch", "WebFetch"] if profile.web_search != "disabled" else []
+        browse = profile.browse
+        if browse:
+            instructions = workspace.INSTRUCTIONS + "\n" + instructions
+        local = [f"mcp__{workspace.SERVER}__{name}" for name in workspace.TOOLS] if browse else []
         return sdk.ClaudeAgentOptions(
             **common,
             tools=web,
-            allowed_tools=web,
+            mcp_servers={workspace.SERVER: workspace.server_config(profile.cwd)} if browse else {},
+            allowed_tools=web + local,
             disallowed_tools=BLOCKED,
             system_prompt=self.base + "\n" + instructions,
             permission_mode="dontAsk",
         )
+
+    async def thread_model(self, thread_id):
+        return self.model
 
     async def run_turn(self, thread_id, prompt, *, developer_instructions, profile, events=None):
         options = self.options(thread_id, developer_instructions, profile, events)
@@ -108,7 +117,27 @@ class ClaudeBackend:
             self.active[thread_id] = client
             try:
                 await client.query(prompt)
+                pending = {}
+                work = model = None
                 async for msg in client.receive_response():
+                    if isinstance(msg, sdk.AssistantMessage) and not msg.parent_tool_use_id:
+                        model = msg.model
+                        if profile.browse:
+                            for block in msg.content:
+                                if isinstance(block, sdk.ToolUseBlock) and (
+                                    block.name == f"mcp__{workspace.SERVER}__request_work"
+                                ):
+                                    pending[block.id] = block.input
+                    if (
+                        pending
+                        and isinstance(msg, sdk.UserMessage)
+                        and isinstance(msg.content, list)
+                    ):
+                        for block in msg.content:
+                            if isinstance(block, sdk.ToolResultBlock):
+                                args = pending.pop(block.tool_use_id, None)
+                                if args and not block.is_error:
+                                    work = workspace.proposal(args)
                     if not isinstance(msg, sdk.ResultMessage):
                         continue
                     if thread_id in self.stopped or msg.subtype in ("interrupted", "cancelled"):
@@ -150,6 +179,8 @@ class ClaudeBackend:
                         context.get("maxTokens"),
                         msg.session_id,
                         context.get("totalTokens"),
+                        work=work,
+                        model=model or next(iter(msg.model_usage or {}), None),
                     )
                 raise RuntimeError("Missing ResultMessage")
             except Exception as exc:

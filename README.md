@@ -51,10 +51,18 @@ uv run --frozen --env-file .env yia run
 
 그룹에서는 `/help@yia_linux_bot`, `/bind@yia_linux_bot notes-app`처럼 명령어 뒤에 실제 봇 이름을 붙입니다.
 
+DM에서 `/host`와 `/status`로 현재 서버와 작업 경로를 확인하세요. 각 서버의 `YIA_WORKSPACE_DIR` 아래에서 다음처럼 요청할 수 있습니다. DM 작업에는 그룹이나 프로젝트 사전 등록이 필요 없습니다.
+
+1. “여기 있는 폴더 목록 보여줘.”
+2. “notes-app 로그인 코드를 찾아서 오류 원인을 설명해줘.”
+3. “방금 확인한 문제를 고치고 테스트해줘.”
+
+폴더와 할 일을 이미 안다면 `/work notes-app 로그인 오류 수정하고 테스트해줘` 한 번으로 요청합니다. 기본은 수정·명령 실행 전 승인입니다. [무승인 실행 설정과 주의점](docs/security.md#작업-승인)을 확인하세요.
+
 | 분야 | 명령 예시 | 동작 |
 |---|---|---|
 | 대화 | `/start`, `/help` | 시작 안내, 전체 명령어와 사용 예시 |
-| 대화 | `/status`, `/usage` | 대화 상태와 컨텍스트 점유율, 선택한 서버의 오늘과 이번 주 사용량 |
+| 대화 | `/status`, `/usage` | 모델과 컨텍스트 점유율, DM 작업 경로·승인 설정, 선택한 서버의 오늘과 이번 주 사용량 |
 | 대화 | `/use codex`, `/use claude` | 같은 채팅에서 백엔드별 스레드 전환 |
 | 대화 | `/new`, `/undo`, `/compact` | 현재 스레드 보관 후 새 대화 시작, 이전 스레드 복구, 지원되는 백엔드에서 수동 압축 |
 | 기억 | `/remember 차를 좋아해`, `/memory`, `/forget 1` | 선택한 서버의 공통 기억 추가·조회·삭제 |
@@ -62,6 +70,7 @@ uv run --frozen --env-file .env yia run
 | 서버 | `/wake`, `/wake linux1` | 현재 서버 또는 지정한 서버 깨우기. [WoL이 감지된 워커](docs/cluster.md#워커-깨우기)는 오프라인일 때 `/host linux1`로 선택해도 기동 시도 |
 | 서버 | `/pair`, `/pair linux1`, `/unpair linux1` | 허브 소유자의 DM에서 5분간 유효한 일회용 등록 코드 발급 또는 워커 연결 종료 및 등록 해제 |
 | 프로젝트 | `/projects`, `/bind notes-app`, `/unbind` | 프로젝트 목록 조회, 전용 토픽에서 프로젝트 연결·해제 |
+| 프로젝트 | `/work "notes app" 테스트 추가해줘` | DM에서 선택한 서버의 작업 폴더 안에 있는 프로젝트에 한 번 작업 요청 |
 | 예약 | `/remind 18:00 퇴근`, `/remind 2027-01-10T09:00 약속` | 다음 18시 또는 지정한 일시에 한 번 알림 |
 | 예약 | `/job add morning "0 8 * * 1-5" --provider=codex 오늘의 뉴스 요약` | 평일 오전 8시 브리핑 |
 | 예약 | `/job add walk "0 14 * * *" --reminder 산책` | 매일 오후 2시 고정 문구 |

@@ -272,6 +272,26 @@ async def test_remote_stop_and_panic(cluster):
     assert a.mac.worker.service.paused
 
 
+async def test_dm_workspace_uses_selected_workers_path_and_approval_mode(cluster):
+    a = cluster
+    for node in a.nodes.values():
+        (node.root / "notes").mkdir()
+        node.fake.capabilities = replace(node.fake.capabilities, approvals=False)
+    a.linux.worker.settings = replace(a.linux.worker.settings, yolo=True)
+    await dm(a, "/host linux2")
+    assert "무승인 (YOLO)" in await dm(a, "/status")
+    assert "answer test" == await dm(a, "/work notes test")
+    assert a.linux.fake.history[-1][2]["profile"].cwd == a.linux.root / "notes"
+    await dm(a, "/host mac")
+    assert "승인 요청" in await dm(a, "/status")
+    task = asyncio.create_task(dm(a, "/work notes test"))
+    await eventually(lambda: a.ui.buttons.pending)
+    assert str(a.mac.root / "notes") in a.bot.send_message.await_args.kwargs["text"]
+    await dm(a, "/stop")
+    await task
+    assert not a.mac.fake.history and not a.ui.buttons.pending and not a.fake.history
+
+
 async def test_topic_approval_is_scoped_and_dropped_on_switch(cluster):
     a = cluster
     await topic(a, "/host@yia_bot mac")

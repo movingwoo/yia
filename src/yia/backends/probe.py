@@ -1,12 +1,15 @@
 """Exercise the bundled CLI sandbox without a model, network, or operator credentials."""
 
 import asyncio
+import json
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from yia.workspace import codex_permissions
 
-async def probe(writable=False):
+
+async def probe(writable=False, *, dm=False):
     binary = distribution("openai-codex-cli-bin").locate_file("codex_cli_bin/bin/codex")
     mode = "workspace-write" if writable else "read-only"
     # A failed launch is distinct from a successfully denied file operation.
@@ -18,9 +21,7 @@ async def probe(writable=False):
         home = await asyncio.to_thread(Path(directory).resolve)
         root = home / "project"
         root.mkdir()
-        proc = await asyncio.create_subprocess_exec(
-            str(binary),
-            "sandbox",
+        args = [
             "-c",
             f'sandbox_mode="{mode}"',
             "-c",
@@ -29,6 +30,27 @@ async def probe(writable=False):
             "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "-c",
             "sandbox_workspace_write.network_access=false",
+        ]
+        if dm:
+            config = codex_permissions(root)
+            name = config["default_permissions"]
+            rules = config["permissions"][name]["filesystem"]
+            (home / "config.toml").write_text(
+                f"[permissions.{name}.network]\nenabled = false\n[permissions.{name}.filesystem]\n"
+                + "".join(f"{json.dumps(k)} = {json.dumps(v)}\n" for k, v in rules.items())
+            )
+            args = ["-P", name]
+            (home / "sibling").write_text("private")
+            (root / ".env").write_text("private")
+            (root / "source").write_text("code")
+            script += """
+            /bin/cat source >/dev/null || exit 1
+            if /bin/cat .env >/dev/null 2>&1 || /bin/cat ../sibling >/dev/null 2>&1; then exit 1; fi
+            """
+        proc = await asyncio.create_subprocess_exec(
+            str(binary),
+            "sandbox",
+            *args,
             "--",
             "/bin/sh",
             "-c",
@@ -57,7 +79,9 @@ async def main():
     for writable in (False, True):
         if not await probe(writable):
             raise SystemExit("Codex sandbox verification failed")
-    print("Codex read-only and workspace-write checks passed")
+    if not await probe(True, dm=True):
+        raise SystemExit("Codex DM workspace verification failed")
+    print("Codex read-only, workspace-write and DM workspace checks passed")
 
 
 if __name__ == "__main__":
