@@ -1,6 +1,7 @@
 """Real loopback discovery and TLS. Telegram and model calls stay local."""
 
 import asyncio
+import errno
 import socket
 from contextlib import ExitStack
 from dataclasses import replace
@@ -57,6 +58,22 @@ class LocalTelegram:
         self.network.sent.append((self.name, text))
 
 
+def reserve_endpoint(stack):
+    # A future master needs the same port for TLS as for UDP discovery.
+    for _ in range(16):
+        tcp = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+        tcp.bind(("127.0.0.1", 0))
+        udp = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        try:
+            udp.bind(tcp.getsockname())
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            continue
+        return tcp.getsockname()
+    raise RuntimeError("No free TCP/UDP loopback port")
+
+
 @pytest.fixture
 async def network(app, monkeypatch):
     monkeypatch.setattr(discovery, "DISCOVER", 0.16)
@@ -72,9 +89,7 @@ async def network(app, monkeypatch):
             root = app.tmp_path / name
             SQLite(root / "data.db").close()
             tls.ensure_local(root / "tls")
-            sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-            sock.bind(("127.0.0.1", 0))
-            endpoints[name] = sock.getsockname()
+            endpoints[name] = reserve_endpoint(stack)
     nodes = []
 
     def start(name):
