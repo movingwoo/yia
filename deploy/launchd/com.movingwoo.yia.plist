@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.movingwoo.yia</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/USER/yia/deploy/launchd/run-with-env.sh</string></array>
+  <key>WorkingDirectory</key><string>/Users/USER/yia</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/Users/USER/yia/runtime/yia.log</string>
+  <key>StandardErrorPath</key><string>/Users/USER/yia/runtime/yia.log</string>
+</dict>
+</plist>

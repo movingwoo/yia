@@ -1,0 +1,17 @@
+plan_note = "ChatGPT Pro 주력, Claude 보조"
+
+[routing]
+default = "codex"
+chat = "codex"
+scheduled = "codex"
+
+[providers.codex]
+enabled = true
+model = ""
+reasoning_effort = "low"
+max_concurrent = 2
+
+[providers.claude]
+enabled = true
+model = ""
+max_concurrent = 1

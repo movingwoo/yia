@@ -1,0 +1,10 @@
+# 실제 프로젝트만 주석을 풀고 절대 경로로 등록하세요.
+# [projects.notes-app]
+# path = "/home/yia/work/notes-app"
+# provider = "claude"
+# auto_allow = ["Read", "Grep", "Glob"]
+# trusted_edits = false
+
+# [projects.blog]
+# path = "/Users/USER/work/blog"
+# provider = "codex"

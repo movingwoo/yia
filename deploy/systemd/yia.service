@@ -1,0 +1,19 @@
+[Unit]
+Description=YIA Telegram assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=yia
+WorkingDirectory=/opt/yia
+EnvironmentFile=-/opt/yia/.env
+ExecStart=/opt/yia/.venv/bin/yia run
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2 3
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

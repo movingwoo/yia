@@ -1,0 +1,125 @@
+import argparse
+import asyncio
+import logging
+import os
+import re
+import signal
+from pathlib import Path
+
+from telegram import Bot
+from telegram.error import InvalidToken
+
+from . import lifecycle
+from .adapters.telegram import TelegramAdapter
+from .backends.factory import build_registry
+from .cluster import tls
+from .cluster.worker import Worker
+from .core.models import ProviderUnavailable
+from .core.router import Router
+from .core.service import ConversationService
+from .health.checks import HealthCheck
+from .scheduler.runner import Runner
+from .settings import Settings
+from .storage.sqlite import SQLite
+
+
+class Masked(logging.Formatter):
+    def __init__(self, token):
+        super().__init__("%(asctime)s %(levelname)s %(message)s")
+        self.token = token
+
+    def format(self, record):
+        message = super().format(record)
+        return re.sub(
+            r"bot\d+:[\w-]+",
+            "bot[redacted]",
+            message.replace(self.token, "[redacted]") if self.token else message,
+        )
+
+
+async def run(config):
+    shutdown = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, shutdown.set)
+    for directory in (config.workspace_dir, config.runtime / "jobs"):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if config.workspace_dir != config.runtime / "workspace":
+        logging.info("chat_workspace=custom")
+    store = SQLite(Path("data/yia.db"))
+    registry = build_registry(config)
+    try:
+        service = ConversationService(
+            store, registry, config.identity, config.persona, config.threshold, store.metric
+        )
+        router = Router(config, store)
+        if config.mode == "worker":
+            adapter = Worker(config, service, router)
+        else:
+            adapter = TelegramAdapter(Bot(config.token), config, service, router)
+        adapter.background.append(HealthCheck(config, store, service, adapter.notify).run)
+        adapter.background.append(Runner(config, store, service, adapter.deliver).run)
+        logging.info("mode=%s host=%s", config.mode, config.host)
+        if config.mode == "worker":
+            return await adapter.run(shutdown)
+        return await adapter.poll(shutdown)
+    finally:
+        await registry.close()
+        store.close()
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog="yia")
+    parser.add_argument("action", choices=("start", "stop", "status", "run", "init-tls", "join"))
+    action = parser.parse_args().action
+    if action == "join":
+        from .cluster.join import join
+
+        return join()
+    if action == "init-tls":
+        try:
+            fingerprint = tls.generate()
+        except FileExistsError:
+            print("기존 인증서와 개인 키를 보존합니다.")
+            return 2
+        print(f"공개 인증서 data/tls/local.crt · SHA-256 {fingerprint}")
+        return 0
+    if action == "stop":
+        return lifecycle.stop()
+    if action == "status":
+        pid = lifecycle.running_pid()
+        print(f"running pid={pid}" if pid else "stopped")
+        return 0 if pid else 1
+    try:
+        config = Settings.load()
+    except (KeyError, ValueError, OSError, TypeError, AttributeError) as exc:
+        print(f"설정 오류 ({type(exc).__name__}). .env, API 키 환경변수, config 확인.")
+        return 2
+    if action == "start":
+        return lifecycle.start()
+    handler = logging.StreamHandler()
+    handler.setFormatter(Masked(config.token))
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    for library in ("httpx", "httpcore", "telegram", "openai_codex", "claude_agent_sdk"):
+        logging.getLogger(library).setLevel(logging.CRITICAL)
+    for name in ("TELEGRAM_BOT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "YIA_GITHUB_TOKEN"):
+        os.environ.pop(name, None)
+    os.environ["DISABLE_AUTOUPDATER"] = "1"
+    os.environ["PTB_TIMEDELTA"] = "1"
+    lock = lifecycle.inherit_or_acquire()
+    if not lock:
+        return 3
+    with lock:
+        try:
+            return asyncio.run(run(config))
+        except tls.CertificateError as exc:
+            logging.error(
+                "data/tls 인증서, 키 권한, 서버 이름 확인 (%s)", type(exc.__cause__).__name__
+            )
+            return 2
+        except (InvalidToken, ProviderUnavailable):
+            return 2
+        except Exception as exc:
+            logging.error("run_failed type=%s", type(exc).__name__)
+            return 1

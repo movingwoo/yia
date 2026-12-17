@@ -1,0 +1,71 @@
+name: Nightly
+on:
+  schedule:
+    - cron: '27 18 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --upgrade openai-codex claude-agent-sdk python-telegram-bot httpx croniter cryptography psutil pytest pytest-asyncio
+          python -m pip install --no-deps -e .
+          python -m pytest -q
+  watch:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.result.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: .watch
+          key: yia-docs-${{ github.run_id }}
+          restore-keys: yia-docs-
+      - run: python3 scripts/watch.py
+      - id: result
+        run: if test -s report.txt; then echo changed=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: report.txt
+          if-no-files-found: ignore
+      - uses: actions/cache/save@v4
+        with:
+          path: .watch
+          key: yia-docs-${{ github.run_id }}
+  issue:
+    if: always() && (needs.contract.result != 'success' || needs.watch.result != 'success' || needs.watch.outputs.changed == 'true')
+    needs: [contract, watch]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - if: needs.watch.outputs.changed == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: report
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CONTRACT: ${{ needs.contract.result }}
+          WATCH: ${{ needs.watch.result }}
+        run: |
+          echo "SDK $CONTRACT, docs $WATCH. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > body.txt
+          if test -f report.txt; then cat report.txt >> body.txt; fi
+          title="YIA nightly"
+          if grep -q '^PRIORITY' body.txt || test "$CONTRACT" != success; then title="[우선 확인] $title"; fi
+          gh label create yia-nightly --color 'CF563A' --force
+          gh issue create --label yia-nightly --title "$title" --body-file body.txt

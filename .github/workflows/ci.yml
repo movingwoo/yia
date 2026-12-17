@@ -1,0 +1,23 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.12
+      - run: uv run --frozen ruff check src tests scripts
+      - run: uv run --frozen ruff format --check src tests scripts
+      - run: uv run --frozen pytest -q
+      - if: runner.os == 'macOS'
+        run: plutil -lint deploy/launchd/com.movingwoo.yia.plist
+      - if: runner.os == 'Linux'
+        run: |
+          sed 's|^ExecStart=.*|ExecStart=/bin/true|' deploy/systemd/yia.service > /tmp/yia.service
+          systemd-analyze verify /tmp/yia.service

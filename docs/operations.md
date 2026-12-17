@@ -1,0 +1,121 @@
+# 설치와 운영
+
+## 공통 준비
+
+저장소 루트가 작업 디렉터리입니다. 단독 실행과 허브는 [README](../README.md)의 설치와 예시 복사를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 새 워커는 [서버 연결 절차](cluster.md)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
+
+| 설정 | 의미 |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | BotFather에서 발급한 토큰. 단독 실행 또는 허브에서만 설정합니다. |
+| `TELEGRAM_ALLOWED_USER_IDS` | 쉼표로 구분한 Telegram 사용자 숫자 ID. 이 앱은 하나의 소유자를 가정합니다. |
+| `YIA_MODE` | `standalone`(기본), `hub`, `worker` 중 하나 |
+| `YIA_HOST_NAME`, `YIA_IDENTITY` | 고유한 서버명과 기억 소유자 이름. 서버명은 영문 소문자로 시작하는 1~32자의 소문자·숫자·밑줄·하이픈 조합입니다. |
+| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 허브에서 수신할 주소, 워커에서 접속할 주소와 TCP 포트. 기본값은 `127.0.0.1`, `9743`입니다. |
+| `YIA_HUB_PUBLIC_ADDRESS` | 등록 코드에 넣을 허브 IP 또는 DNS 이름. 생략하면 수신 주소를 사용합니다. `0.0.0.0`이나 `::`에서 수신할 때는 필수입니다. |
+| `YIA_PAIR_OWNER_ID` | 등록·해제 권한을 가진 허용 사용자의 숫자 ID. 허용 사용자가 한 명이면 자동 지정됩니다. |
+| `YIA_PROVIDERS_FILE`, `YIA_PROJECTS_FILE` | 호스트별 백엔드와 프로젝트 TOML |
+| `YIA_BASE_INSTRUCTIONS_FILE`, `YIA_PERSONA_FILE` | 기본 지시문과 개인 페르소나 |
+| `YIA_WORKSPACE_DIR` | 일반 채팅의 작업 폴더. 비우면 `runtime/workspace`를 사용합니다. 절대 경로, `~`로 시작하는 경로, 저장소 루트 기준 상대 경로를 지원하며 폴더가 없으면 기동 시 생성합니다. |
+| `YIA_WEB_SEARCH` | live, cached, indexed, disabled. Claude는 활성과 비활성만 구분합니다. |
+| `YIA_APPROVAL_TIMEOUT_SECONDS`, `YIA_COMPACT_THRESHOLD` | 승인 만료 600초, 자동 압축 임계치 0.75 |
+| `YIA_TIMEZONE`, `YIA_JOB_GRACE_MINUTES` | 기본 Asia/Seoul, 보충 실행 유예 30분 |
+| `YIA_GROUP_ID`, `YIA_GENERAL_TOPIC_ID` | 개인 슈퍼그룹의 음수 ID, General을 사용하면 허브와 워커에 모두 1. 미사용 시 0 |
+| `YIA_NOTIFY_TARGET` | 알림을 받는 사용자 ID 또는 `그룹ID:토픽ID`. 비우면 허용된 가장 작은 사용자 ID로 DM |
+| `YIA_VERSION_DIR` | 기존 `linux`와 `mac` 두 호스트의 버전 파일 공유 경로. 허브·워커 구성에서는 비워 두세요. |
+| `YIA_GITHUB_REPOSITORY`, `YIA_GITHUB_TOKEN` | `owner/repo` 및 필요 시 Actions·Contents·Issues 읽기 전용 토큰. 저장소를 비우면 GitHub 점검이 꺼집니다. |
+| `DISABLE_AUTOUPDATER` | 1. 두 CLI 모두 SDK와 함께 고정한 번들을 사용합니다. |
+
+Linux와 macOS 모두 단순한 한 줄 `KEY=value` 형식을 사용하세요. launchd 래퍼는 셸 코드나 변수 치환을 실행하지 않습니다. 인증값을 명령 인수나 로그에 넣지 마세요.
+
+`YIA_WORKSPACE_DIR`을 바꾼 뒤 봇을 재시작하세요. 작업 경로가 달라진 일반 채팅은 다음 대화에서 기존 스레드를 보관하고 새 스레드를 시작합니다. 일반 채팅의 읽기 전용 정책은 유지됩니다. 예약 작업은 계속 `runtime/jobs`를 사용하고 프로젝트 작업은 `projects.toml`의 경로를 따릅니다.
+
+### 구독 로그인
+
+봇을 실행할 OS 계정으로 다음 명령을 실행합니다. 호스트마다 별도로 로그인하고 현재 구독이 없는 쪽은 `enabled=false`로 둡니다. 활성 기본값을 `routing.chat`, `routing.scheduled`와 프로젝트별 `provider`에 지정하세요.
+
+```bash
+.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex login --device-auth
+.venv/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude auth login
+.venv/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude auth status --text
+```
+
+브라우저 인증은 CLI 안내에 따릅니다. Codex 기기 코드 로그인이 계정에서 비활성화된 경우 같은 CLI에서 `login`을 사용합니다. Claude의 브라우저 없는 계정은 전용 계정에서 `claude setup-token`을 실행하고 출력된 장기 토큰을 해당 계정의 보호된 실행 환경 `CLAUDE_CODE_OAUTH_TOKEN`으로만 전달할 수 있습니다. 토큰은 저장소에 두지 마세요. 실제로 사용하는 로그인 방식은 각 번들 CLI에서 확인합니다. `providers.toml`의 `plan_note`는 기록용입니다.
+
+### Telegram 연결
+
+1. DM에서 `/hosts`로 접속 상태를 확인하고 `/host mac`처럼 서버를 선택한 다음 `/status`로 확인합니다. 같은 토큰으로 여러 프로세스가 Telegram을 폴링하지 않도록 합니다.
+2. 토픽별 서버 선택이나 프로젝트 작업을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다.
+3. 작업할 토픽에서 `/host@봇이름 mac`처럼 서버를 선택합니다. 알림 전용 토픽은 제외합니다. 프로젝트 연결은 서버가 각각 보관하므로 서버 전환 후 `/status@봇이름`을 확인하세요.
+4. 테스트 가능한 별도 Git 저장소를 `config/projects.toml`에 절대 경로로 등록하고 재시작합니다. 토픽에서 `/bind@봇이름 프로젝트명`을 보냅니다. 처음에는 실서비스 키가 없는 폐기 가능한 저장소를 사용합니다.
+5. 예약은 한 호스트에만 등록합니다. 알림 대상은 등록 당시 값입니다. 변경한 경우 기존 예약의 대상을 확인하고 필요한 예약을 다시 만드세요.
+
+## Linux
+
+전용 계정 `yia`에 유효한 홈 디렉터리를 마련합니다. `/opt/yia` 아래 설치하고 전용 계정에서 설정·로그인·가상환경을 준비합니다. 서비스 계정이 `.venv`가 가리키는 Python에도 접근 가능해야 합니다. Claude의 Linux 명령 샌드박스에는 bubblewrap과 socat 등 환경별 의존성이 필요합니다. 샌드박스 진단을 통과한 후 work를 켭니다.
+
+```bash
+cd /opt/yia
+uv sync --locked --no-dev --python 3.12
+.venv/bin/python -m yia.backends.probe
+sudo install -m 0644 deploy/systemd/yia.service /etc/systemd/system/yia.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now yia
+systemctl status yia
+journalctl -u yia -n 50
+```
+
+호스트 부팅 후 `systemctl is-active yia`와 Telegram `/status`를 확인합니다. `yia run`의 종료 코드 2는 설정·토큰 오류, 3은 로컬 중복 실행 또는 Telegram 폴링 충돌입니다. systemd는 두 코드에서 반복 재시작하지 않습니다. 설정을 정정한 뒤 수동으로 재시작합니다.
+
+## macOS
+
+실행할 사용자로 로그인한 뒤 저장소 루트에서 plist의 경로를 실제 절대 경로로 바꿔 설치합니다. 아래 명령은 동일한 Label의 기존 설치본을 갱신합니다.
+
+```bash
+mkdir -p "$HOME/Library/LaunchAgents" runtime
+plist="$HOME/Library/LaunchAgents/com.movingwoo.yia.plist"
+.venv/bin/python - "$plist" <<'PY'
+import pathlib, plistlib, sys
+root = pathlib.Path.cwd()
+src = root / "deploy/launchd/com.movingwoo.yia.plist"
+data = plistlib.loads(src.read_bytes())
+data["WorkingDirectory"] = str(root)
+data["ProgramArguments"] = [str(root / "deploy/launchd/run-with-env.sh")]
+for key in ("StandardOutPath", "StandardErrorPath"):
+    data[key] = str(root / "runtime/yia.log")
+pathlib.Path(sys.argv[1]).write_bytes(plistlib.dumps(data))
+PY
+plutil -lint "$plist"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+launchctl print "gui/$(id -u)/com.movingwoo.yia"
+```
+
+갱신 설치 전에는 `launchctl bootout "gui/$(id -u)/com.movingwoo.yia"`로 기존 서비스를 내립니다. 래퍼가 종료 코드 2와 3을 성공으로 변환합니다. 로그인 전과 잠자기 중에는 동작하지 않습니다. 무인 브리핑은 Linux에 등록합니다.
+
+## 관측과 업데이트
+
+- 기동·매일 점검에서 두 SDK와 번들 CLI 버전을 확인합니다. 카나리는 새 스레드에서 인증·모델·응답 형식·입력량과 정책을 점검합니다. 120초 제한, 최초 카나리 입력량 대비 ±30% 변동, 최근 하루 오류율 20% 이상 또는 이전 7일 대비 캐시 적중률 30%p 이상 하락, 한도 초과 3회 이상을 살핍니다. 비율 기준은 중단을 제외한 5턴 이상에서 적용합니다.
+- 공유 디렉터리의 `linux.json`과 `mac.json`은 버전과 UTC 관측 시각만 포함합니다. 두 계정의 파일 접근 권한을 확인하세요. 상대 기록이 48시간 이상 갱신되지 않거나 앱 버전이 다르면 알립니다. 릴리스마다 패키지 버전도 갱신하세요.
+- GitHub nightly는 매일 18시 27분 UTC에 최신 의존성 테스트와 정책 문서 감시를 실행합니다. 첫 수집은 기준선입니다. 캐시가 사라지면 기준선을 다시 설정합니다. 차이나 실패는 `yia-nightly` 이슈에 기록합니다. 호스트는 최근 성공이 48시간 넘게 없거나 새 이슈·릴리스가 나타나면 알립니다. 모델 계정 비밀은 CI에 넣지 않습니다.
+- 업데이트 전 로그와 `/usage`를 확인하고 DB를 SQLite 백업 API로 백업하세요. 실행 중인 WAL 파일과 분리하여 DB 본체만 복사하면 최근 데이터가 누락될 수 있습니다.
+
+```bash
+.venv/bin/python - <<'PY'
+from datetime import UTC, datetime
+import sqlite3
+stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+with sqlite3.connect("data/yia.db") as src, sqlite3.connect(f"data/yia-{stamp}.db") as dst:
+    src.backup(dst)
+PY
+```
+
+CI를 통과한 태그를 선택해 Linux부터 수동으로 적용합니다. 아래 `TAG`에는 선택한 태그를 지정합니다.
+
+```bash
+git fetch --tags
+git checkout "$TAG"
+uv sync --locked --no-dev --python 3.12
+sudo systemctl restart yia
+journalctl -u yia -n 50
+```
+
+하루 동안 관측한 후 Mac에 같은 태그를 적용하고 `launchctl kickstart -k "gui/$(id -u)/com.movingwoo.yia"`로 재시작합니다. 실패하면 서비스를 내리고 직전 태그와 잠금 파일로 돌아갑니다. 스키마가 바뀌었다면 현 DB도 따로 보존하고 백업 복구에 따른 데이터 손실 범위를 검토한 뒤 호환되는 백업으로 복구합니다. 봇에 배포 명령은 없습니다.
