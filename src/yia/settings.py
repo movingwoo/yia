@@ -7,6 +7,8 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from yia.workspace import within
+
 BAD_KEYS = {
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
@@ -161,6 +163,7 @@ class Settings:
     pair_owner: int | None = None
     hub_public_address: str = ""
     peers: tuple[tuple[str, int], ...] = ()
+    yolo: bool = False
 
     @classmethod
     def load(cls, env=None):
@@ -215,6 +218,11 @@ class Settings:
         workspace_dir = (
             Path(workspace).expanduser().resolve() if workspace else runtime / "workspace"
         )
+        yolo = env.get("YIA_YOLO", "false").strip().lower()
+        if yolo not in {"true", "false"}:
+            raise ValueError("YIA_YOLO는 true 또는 false만 허용합니다.")
+        if within(Path.home().resolve(), workspace_dir):
+            raise ValueError("일반 채팅 작업 경로는 전용 폴더를 지정하세요.")
         if workspace_dir.exists() and not workspace_dir.is_dir():
             raise ValueError("일반 채팅 작업 경로가 폴더가 아닙니다.")
         notify = env.get("YIA_NOTIFY_TARGET") or str(min(users))
@@ -260,4 +268,5 @@ class Settings:
             owner,
             env.get("YIA_HUB_PUBLIC_ADDRESS", "").strip(),
             peers,
+            yolo == "true",
         )

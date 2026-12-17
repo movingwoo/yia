@@ -1,3 +1,7 @@
+from pathlib import Path
+
+from yia.workspace import Workspace
+
 from .models import ExecutionProfile, Refused, Route, SessionKey
 
 
@@ -55,9 +59,25 @@ class Router:
             )
         else:
             profile = ExecutionProfile(
-                "chat", self.config.workspace_dir, False, self.config.web, False
+                "chat",
+                self.config.workspace_dir,
+                False,
+                self.config.web,
+                False,
+                dm=key.channel == "telegram" and coords[0] > 0 and coords[1] == 0,
             )
         return Route(key, binding["provider"] if binding else self.config.chat, profile)
+
+    def workspace_work(self, route, folder):
+        if not route.profile.browse:
+            raise Refused("폴더를 지정하는 작업은 DM에서만 가능해요.")
+        root = Workspace(self.config.workspace_dir, Path.cwd()).project(folder)
+        # Leave the browsing conversation intact. Never reuse an elevated thread for chat.
+        return Route(
+            route.key,
+            route.provider,
+            ExecutionProfile("work", root, True, "disabled", True, ephemeral=True, dm=True),
+        )
 
     def switch(self, key, provider):
         if provider not in self.config.providers:

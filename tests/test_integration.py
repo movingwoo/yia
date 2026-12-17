@@ -172,6 +172,8 @@ async def test_codex_local_app_server_unauthed_profiles(tmp_path, monkeypatch):
                     developer_instructions="offline", profile=profile
                 )
                 assert thread in backend.cache
+                if lane == "chat":
+                    assert await backend.thread_model(thread)
     finally:
         await backend.close()
 

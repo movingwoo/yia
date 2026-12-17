@@ -28,6 +28,7 @@ class Pressure:
     reading: float | None = None
     attempted: bool = False
     ended: float | None = None
+    model: str | None = None
 
 
 class ConversationService:
@@ -126,6 +127,8 @@ class ConversationService:
                         )
                         if choice not in {"allow", "session"} or self.paused:
                             raise Refused("작업이 거부되었거나 승인 시간이 지났어요.")
+                        if not profile.cwd.is_dir() or profile.cwd.resolve() != profile.cwd:
+                            raise Refused("승인 대기 중 프로젝트 경로가 변경됐어요.")
                     instructions = self.instructions()
                     options = dict(developer_instructions=instructions, profile=profile)
                     session = None if profile.ephemeral else self._session(route)
@@ -182,9 +185,10 @@ class ConversationService:
                         )
                         state.ended = time.monotonic()
                         state.reading = result.occupancy
+                        state.model = result.model
                         if state.reading is not None and state.reading < self.threshold:
                             state.attempted = False
-                    if not result.text.strip():
+                    if not result.text.strip() and not result.work:
                         raise Refused("답변이 비어 있어요.")
                     outcome = "ok"
                     return result
@@ -245,14 +249,18 @@ class ConversationService:
                 )
             session = self._session(route)
             if command == "status":
-                reading = (
-                    self.pressure[route.provider, session.thread_id].reading if session else None
-                )
+                tid = session.thread_id if session else None
+                state = self.pressure[route.provider, tid] if tid else Pressure()
+                reading = state.reading
                 provider = self.registry.providers.get(route.provider)
                 usage = f"{reading:.1%}" if reading is not None else "측정 전"
                 if not provider or not provider.capabilities.context_usage:
                     usage = "지원 안 함"
-                return f"{route.profile.lane} / {route.provider}\n스레드 {session.thread_id if session else '없음'}\n컨텍스트 {usage}"
+                model = state.model or (await provider.thread_model(tid) if provider else None)
+                return (
+                    f"{route.profile.lane} / {route.provider}\n모델 {model or 'CLI 기본값 (미확인)'}"
+                    f"\n스레드 {tid or '없음'}\n컨텍스트 {usage}"
+                )
             if command == "compact":
                 if not session:
                     return "먼저 대화를 시작해 주세요."

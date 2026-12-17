@@ -11,7 +11,7 @@ SECTIONS = {
         {
             "start": "시작 안내와 서버 목록",
             "help": "전체 명령어와 사용 예시",
-            "status": "현재 서버, 대화 모드, 모델과 컨텍스트 사용률 확인",
+            "status": "현재 서버, 모델, 컨텍스트 사용률 확인. DM은 작업 경로와 승인 설정도 표시",
             "usage": "이 서버의 오늘과 이번 주 사용량 확인",
             "use codex": "Codex 대화로 전환",
             "use claude": "Claude 대화로 전환",
@@ -19,7 +19,7 @@ SECTIONS = {
             "undo": "이전 대화 복구",
             "compact": "현재 대화 압축 요청",
         },
-        "메시지를 바로 보내면 대화가 시작돼요. 사용 가능한 모델과 압축 기능은 서버마다 달라요.",
+        "DM에서 ‘폴더 목록 보여줘’, ‘notes-app 로그인 코드 찾아줘’처럼 요청해 보세요.",
     ),
     "memory": (
         "기억",
@@ -88,6 +88,16 @@ def help_page(topic, *, username, group, can_pair, auto=False):
     lines = ["야 · 명령어 안내", ""]
     buttons = []
     for key, (title, examples, note) in SECTIONS.items():
+        if key == "work" and not group:
+            examples = {
+                "work notes-app 로그인 테스트 추가해줘": "이 폴더에서 바로 작업 요청",
+                **examples,
+            }
+            note = (
+                "DM에서는 폴더를 탐색하고 소스를 읽은 뒤 ‘그 부분 고쳐줘’라고 해도 돼요. "
+                "공백이 있는 폴더명은 큰따옴표로 감싸세요. "
+                "/status로 경로와 승인 설정을 확인하세요. " + note
+            )
         if key == "host":
             if auto:
                 note += "\n먼저 합류한 기기가 마스터예요. 장애가 나면 /hosts에 표시된 슬레이브 순서대로 승계해요."

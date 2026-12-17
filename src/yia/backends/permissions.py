@@ -73,7 +73,14 @@ def claude_work(profile, events, wait):
         }
 
     denied = [str(Path.home() / folder) for folder in (".ssh", ".codex", ".claude")]
-    denied.extend(str(Path.cwd() / p) for p in ("data", "config", "runtime", ".env"))
+    denied.extend(str(Path.cwd() / p) for p in ("data", "config", ".env"))
+    if not profile.dm or not root.is_relative_to(Path.cwd() / "runtime/workspace"):
+        denied.append(str(Path.cwd() / "runtime"))
+    denied.append(str(root / ".env"))
+    filesystem = {"allowWrite": [str(root)], "denyRead": denied, "denyWrite": denied}
+    if profile.dm:
+        filesystem["denyRead"] = [*denied, str(Path.home()), str(root.parent)]
+        filesystem["allowRead"] = [str(root)]
     return dict(
         tools=TOOLS,
         permission_mode="acceptEdits" if profile.trusted_edits else "default",
@@ -84,11 +91,7 @@ def claude_work(profile, events, wait):
             "failIfUnavailable": True,
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": False,
-            "filesystem": {
-                "allowWrite": [str(root)],
-                "denyRead": denied + [str(root / ".env")],
-                "denyWrite": denied + [str(root / ".env")],
-            },
+            "filesystem": filesystem,
             "network": {"allowedDomains": [], "strictAllowlist": True},
         },
     )

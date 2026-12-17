@@ -38,6 +38,9 @@ class Fake:
     async def close(self):
         pass
 
+    async def thread_model(self, thread_id):
+        return "test-model"
+
     async def create_thread(self, **kwargs):
         self.seq += 1
         return f"{self.provider_id}-{self.seq}"
