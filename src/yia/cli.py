@@ -13,6 +13,8 @@ from . import lifecycle
 from .adapters.telegram import TelegramAdapter
 from .backends.factory import build_registry
 from .cluster import tls
+from .cluster.discovery import ConfigurationError
+from .cluster.failover import Failover
 from .cluster.worker import Worker
 from .core.models import ProviderUnavailable
 from .core.router import Router
@@ -53,13 +55,20 @@ async def run(config):
             store, registry, config.identity, config.persona, config.threshold, store.metric
         )
         router = Router(config, store)
-        if config.mode == "worker":
-            adapter = Worker(config, service, router)
-        else:
-            adapter = TelegramAdapter(Bot(config.token), config, service, router)
-        adapter.background.append(HealthCheck(config, store, service, adapter.notify).run)
-        adapter.background.append(Runner(config, store, service, adapter.deliver).run)
+
+        def create_adapter(worker):
+            if worker:
+                ui = Worker(config, service, router)
+            else:
+                ui = TelegramAdapter(Bot(config.token), config, service, router)
+            ui.background.append(HealthCheck(config, store, service, ui.notify).run)
+            ui.background.append(Runner(config, store, service, ui.deliver).run)
+            return ui
+
         logging.info("mode=%s host=%s", config.mode, config.host)
+        if config.mode == "auto":
+            return await Failover(config, store, create_adapter).run(shutdown)
+        adapter = create_adapter(config.mode == "worker")
         if config.mode == "worker":
             return await adapter.run(shutdown)
         return await adapter.poll(shutdown)
@@ -113,6 +122,9 @@ def main():
     with lock:
         try:
             return asyncio.run(run(config))
+        except ConfigurationError as exc:
+            logging.error("cluster_configuration_error %s", exc)
+            return 2
         except tls.CertificateError as exc:
             logging.error(
                 "data/tls 인증서, 키 권한, 서버 이름 확인 (%s)", type(exc.__cause__).__name__

@@ -2,7 +2,9 @@
 
 개인 Telegram 비서. 한 봇에서 Mac과 여러 Linux 서버를 선택하고 Codex·Claude 대화, 프로젝트 작업 승인, 리마인더와 브리핑을 관리합니다.
 
-기본값은 단독 실행입니다. [허브를 설정](docs/cluster.md)하면 봇 DM에서 `/pair mac`을 보내고 워커에서 `.venv/bin/yia join`으로 코드를 입력하세요. DM에서 키 지문을 확인하고 허용하면 워커가 자동으로 연결됩니다. 인증서 생성과 갱신도 자동입니다.
+기본값은 단독 실행입니다. [자동 승계](docs/cluster.md#자동-승계)를 쓰려면 각 기기에 `YIA_MODE=auto`, 같은 봇 토큰과 허용 사용자 ID, 서로 다른 서버명을 설정하세요. 첫 기기가 마스터가 되고 장애가 나면 합류 순서대로 슬레이브가 승계합니다. `/hosts`에서 현재 순서를 확인합니다. 별도 서버나 수동 인증서 교환은 필요 없습니다.
+
+한 곳에만 토큰을 두고 싶다면 [고정 허브](docs/cluster.md#허브-설정)를 사용하세요. 봇 DM에서 `/pair mac`을 보내고 워커에서 `.venv/bin/yia join`으로 코드를 입력합니다. DM에서 키 지문을 확인하고 허용하면 워커가 자동으로 연결됩니다.
 
 ## 로컬 확인
 
@@ -20,7 +22,7 @@ uv run --frozen python -m yia.backends.probe
 
 ## 봇 준비
 
-호스트별로 전용 OS 계정과 구독 로그인을 준비합니다. Telegram 봇 토큰은 단독 실행 호스트 또는 허브 한 곳에만 둡니다. 전용 계정에서 저장소 루트를 작업 디렉터리로 사용합니다. 아래 명령은 단독 실행과 허브의 최초 설정용입니다. 새 워커는 [워커 등록](docs/cluster.md#워커-등록)부터 진행하세요.
+호스트별로 전용 OS 계정과 구독 로그인을 준비합니다. 전용 계정에서 저장소 루트를 작업 디렉터리로 사용합니다. 아래 명령은 단독 실행, 자동 승계와 고정 허브의 최초 설정용입니다. 고정 워커는 [워커 등록](docs/cluster.md#워커-등록)부터 진행하세요.
 
 ```bash
 umask 077
@@ -31,7 +33,7 @@ cp -n config/providers.example.toml config/providers.toml
 cp -n config/projects.example.toml config/projects.toml
 ```
 
-1. `.env`에 `TELEGRAM_ALLOWED_USER_IDS`, `YIA_HOST_NAME`과 실행 모드를 설정합니다. 단독 실행과 허브에는 `TELEGRAM_BOT_TOKEN`도 지정합니다. 예시의 GitHub 저장소는 실제 배포 저장소로 바꾸거나 비워 둡니다.
+1. `.env`에 `TELEGRAM_ALLOWED_USER_IDS`, `YIA_HOST_NAME`과 실행 모드를 설정합니다. 단독 실행, 자동 승계와 고정 허브에는 `TELEGRAM_BOT_TOKEN`도 지정합니다. 예시의 GitHub 저장소는 실제 배포 저장소로 바꾸거나 비워 둡니다.
 2. `config/providers.toml`에서 사용할 백엔드만 켭니다. 기본 설정은 Codex입니다. 모델명을 비워 두면 각 CLI 기본값을 사용합니다.
 3. [운영 절차](docs/operations.md)에 따라 로그인합니다. [보안 경계](docs/security.md)를 확인한 후 실행합니다. 연결 후 각 호스트의 활성 백엔드별 카나리 턴이 구독 사용량을 소모합니다.
 

@@ -2,16 +2,17 @@
 
 ## 공통 준비
 
-저장소 루트가 작업 디렉터리입니다. 단독 실행과 허브는 [README](../README.md)의 설치와 예시 복사를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 새 워커는 [서버 연결 절차](cluster.md)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
+저장소 루트가 작업 디렉터리입니다. 단독 실행, [자동 승계](cluster.md#자동-승계)와 고정 허브는 [README](../README.md)의 설치와 예시 복사를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 고정 워커는 [서버 연결 절차](cluster.md#워커-등록)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
 
 | 설정 | 의미 |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | BotFather에서 발급한 토큰. 단독 실행 또는 허브에서만 설정합니다. |
+| `TELEGRAM_BOT_TOKEN` | BotFather에서 발급한 토큰. 자동 승계는 모든 기기에 같은 토큰을 넣습니다. 고정 워커에서는 비웁니다. |
 | `TELEGRAM_ALLOWED_USER_IDS` | 쉼표로 구분한 Telegram 사용자 숫자 ID. 이 앱은 하나의 소유자를 가정합니다. |
-| `YIA_MODE` | `standalone`(기본), `hub`, `worker` 중 하나 |
+| `YIA_MODE` | `standalone`(기본), `auto`(자동 승계), `hub`, `worker` 중 하나 |
 | `YIA_HOST_NAME`, `YIA_IDENTITY` | 고유한 서버명과 기억 소유자 이름. 서버명은 영문 소문자로 시작하는 1~32자의 소문자·숫자·밑줄·하이픈 조합입니다. |
-| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 허브에서 수신할 주소, 워커에서 접속할 주소와 TCP 포트. 기본값은 `127.0.0.1`, `9743`입니다. |
-| `YIA_HUB_PUBLIC_ADDRESS` | 등록 코드에 넣을 허브 IP 또는 DNS 이름. 생략하면 수신 주소를 사용합니다. `0.0.0.0`이나 `::`에서 수신할 때는 필수입니다. |
+| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 자동 승계는 로컬 IPv4와 UDP·TCP 포트(기본 `0.0.0.0`, `9743`). 고정 허브의 수신 주소와 워커의 접속 주소는 기본 `127.0.0.1`, TCP `9743`입니다. |
+| `YIA_PEERS` | 자동 승계 전용. 비우면 같은 LAN에서 자동 발견합니다. 직접 연결 시 다른 모든 기기의 `IPv4[:포트]`를 쉼표로 구분합니다. |
+| `YIA_HUB_PUBLIC_ADDRESS` | 고정 허브 전용. 등록 코드에 넣을 허브 IP 또는 DNS 이름. 생략하면 수신 주소를 사용합니다. `0.0.0.0`이나 `::`에서 수신할 때는 필수입니다. |
 | `YIA_PAIR_OWNER_ID` | 등록·해제 권한을 가진 허용 사용자의 숫자 ID. 허용 사용자가 한 명이면 자동 지정됩니다. |
 | `YIA_PROVIDERS_FILE`, `YIA_PROJECTS_FILE` | 호스트별 백엔드와 프로젝트 TOML |
 | `YIA_BASE_INSTRUCTIONS_FILE`, `YIA_PERSONA_FILE` | 기본 지시문과 개인 페르소나 |
