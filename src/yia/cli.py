@@ -9,10 +9,12 @@ from pathlib import Path
 from telegram import Bot
 from telegram.error import InvalidToken
 
-from . import lifecycle
+from . import envsync, lifecycle
 from .adapters.telegram import TelegramAdapter
 from .backends.factory import build_registry
 from .cluster import tls
+from .cluster.discovery import ConfigurationError
+from .cluster.failover import Failover
 from .cluster.worker import Worker
 from .core.models import ProviderUnavailable
 from .core.router import Router
@@ -53,13 +55,20 @@ async def run(config):
             store, registry, config.identity, config.persona, config.threshold, store.metric
         )
         router = Router(config, store)
-        if config.mode == "worker":
-            adapter = Worker(config, service, router)
-        else:
-            adapter = TelegramAdapter(Bot(config.token), config, service, router)
-        adapter.background.append(HealthCheck(config, store, service, adapter.notify).run)
-        adapter.background.append(Runner(config, store, service, adapter.deliver).run)
+
+        def create_adapter(worker):
+            if worker:
+                ui = Worker(config, service, router)
+            else:
+                ui = TelegramAdapter(Bot(config.token), config, service, router)
+            ui.background.append(HealthCheck(config, store, service, ui.notify).run)
+            ui.background.append(Runner(config, store, service, ui.deliver).run)
+            return ui
+
         logging.info("mode=%s host=%s", config.mode, config.host)
+        if config.mode == "auto":
+            return await Failover(config, store, create_adapter).run(shutdown)
+        adapter = create_adapter(config.mode == "worker")
         if config.mode == "worker":
             return await adapter.run(shutdown)
         return await adapter.poll(shutdown)
@@ -71,8 +80,22 @@ async def run(config):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="yia")
-    parser.add_argument("action", choices=("start", "stop", "status", "run", "init-tls", "join"))
-    action = parser.parse_args().action
+    actions = parser.add_subparsers(dest="action", required=True)
+    for name in ("start", "stop", "status", "run", "init-tls", "join"):
+        actions.add_parser(name)
+    sync = actions.add_parser("sync-env", help=".env.example 기준으로 로컬 설정 동기화")
+    sync.add_argument("--check", action="store_true", help="파일을 변경하지 않고 점검")
+    sync.add_argument(
+        "--use-default",
+        metavar="KEY",
+        action="append",
+        default=[],
+        help="지정한 일반 설정에 예시 기본값 적용 (여러 번 지정 가능)",
+    )
+    args = parser.parse_args()
+    action = args.action
+    if action == "sync-env":
+        return envsync.run(check=args.check, use_default=args.use_default)
     if action == "join":
         from .cluster.join import join
 
@@ -92,6 +115,9 @@ def main():
         print(f"running pid={pid}" if pid else "stopped")
         return 0 if pid else 1
     try:
+        # A background run inherits its lock and the environment already checked by start.
+        if action == "start" or "YIA_LOCK_FD" not in os.environ:
+            envsync.check_startup()
         config = Settings.load()
     except (KeyError, ValueError, OSError, TypeError, AttributeError) as exc:
         print(f"설정 오류 ({type(exc).__name__}). .env, API 키 환경변수, config 확인.")
@@ -113,6 +139,9 @@ def main():
     with lock:
         try:
             return asyncio.run(run(config))
+        except ConfigurationError as exc:
+            logging.error("cluster_configuration_error %s", exc)
+            return 2
         except tls.CertificateError as exc:
             logging.error(
                 "data/tls 인증서, 키 권한, 서버 이름 확인 (%s)", type(exc.__cause__).__name__

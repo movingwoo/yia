@@ -3,6 +3,7 @@ import os
 import re
 import tomllib
 from dataclasses import dataclass, field
+from ipaddress import IPv4Address
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -39,6 +40,20 @@ def worker_environment(env, profile):
         if not result.get(name):
             result[name] = value
     return result
+
+
+def peer_addresses(value, default_port):
+    peers = []
+    for entry in value.split(","):
+        if not entry.strip():
+            continue
+        address, _, port = entry.strip().partition(":")
+        ip = IPv4Address(address)
+        port = int(port or default_port)
+        if ip.is_multicast or ip.is_unspecified or ip.is_reserved or not 1 <= port <= 65535:
+            raise ValueError("잘못된 YIA_PEERS 주소")
+        peers.append((str(ip), port))
+    return tuple(dict.fromkeys(peers))
 
 
 @dataclass(frozen=True)
@@ -145,6 +160,7 @@ class Settings:
     hub_port: int = 9743
     pair_owner: int | None = None
     hub_public_address: str = ""
+    peers: tuple[tuple[str, int], ...] = ()
 
     @classmethod
     def load(cls, env=None):
@@ -158,8 +174,13 @@ class Settings:
         ):
             raise ValueError("API 인증 환경변수 감지")
         mode = env.get("YIA_MODE", "standalone")
-        hub_address = env.get("YIA_HUB_ADDRESS", "127.0.0.1").strip()
-        hub_port = int(env.get("YIA_HUB_PORT", "9743"))
+        default_address = "0.0.0.0" if mode == "auto" else "127.0.0.1"
+        hub_address = (env.get("YIA_HUB_ADDRESS") or default_address).strip()
+        hub_port = int(env.get("YIA_HUB_PORT") or "9743")
+        peers = ()
+        if mode == "auto":
+            IPv4Address(hub_address)
+            peers = peer_addresses(env.get("YIA_PEERS", ""), hub_port)
         token = "" if mode == "worker" else env["TELEGRAM_BOT_TOKEN"].strip()
         users = frozenset(int(i) for i in env["TELEGRAM_ALLOWED_USER_IDS"].split(","))
         owner = int(env.get("YIA_PAIR_OWNER_ID") or 0) or None
@@ -168,7 +189,7 @@ class Settings:
         web = env.get("YIA_WEB_SEARCH", "live")
         host, identity = env.get("YIA_HOST_NAME", "linux"), env.get("YIA_IDENTITY", "owner")
         if (
-            mode not in {"standalone", "hub", "worker"}
+            mode not in {"standalone", "hub", "worker", "auto"}
             or not hub_address
             or not 1 <= hub_port <= 65535
             or (mode != "worker" and ":" not in token)
@@ -197,8 +218,8 @@ class Settings:
         if workspace_dir.exists() and not workspace_dir.is_dir():
             raise ValueError("일반 채팅 작업 경로가 폴더가 아닙니다.")
         notify = env.get("YIA_NOTIFY_TARGET") or str(min(users))
-        group = int(env.get("YIA_GROUP_ID", "0"))
-        general = int(env.get("YIA_GENERAL_TOPIC_ID", "0"))
+        group = int(env.get("YIA_GROUP_ID") or "0")
+        general = int(env.get("YIA_GENERAL_TOPIC_ID") or "0")
         grace = int(env.get("YIA_JOB_GRACE_MINUTES", "30"))
         repository = env.get("YIA_GITHUB_REPOSITORY", "")
         if (
@@ -238,4 +259,5 @@ class Settings:
             hub_port,
             owner,
             env.get("YIA_HUB_PUBLIC_ADDRESS", "").strip(),
+            peers,
         )

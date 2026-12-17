@@ -1,4 +1,4 @@
-"""Outbound connection from a model host. Telegram credentials stay on the hub."""
+"""Outbound connection from a model host. Only the current master polls Telegram."""
 
 import asyncio
 import logging
@@ -33,6 +33,8 @@ class Worker(HostCommands):
         super().__init__(settings, service, router)
         self.link = None
         self.background = []
+        self.master = None
+        self.replica = None
 
     async def send(self, key, text):
         await self.link.call("send", ticket=ticket.get(), text=text)
@@ -63,6 +65,10 @@ class Worker(HostCommands):
             return None
 
     async def request(self, op, **args):
+        if op == "replicate" and self.replica:
+            self.replica.restore(args["snapshot"])
+            self.replica.save()
+            return
         if op == "panic":
             await self.panic()
             return
@@ -126,20 +132,28 @@ class Worker(HostCommands):
     async def connect(self, shutdown, root):
         cfg = self.settings
         delay = 1
-        refresh = tls.ensure_local(root)
+        # In auto mode the election controller must announce every certificate renewal.
+        refresh = self.master is None and tls.ensure_local(root)
         while not shutdown.is_set():
             link = None
             try:
-                if refresh:
-                    try:
-                        await self.refresh(root)
-                    except (OSError, ValueError, EOFError) as exc:
-                        log.warning("certificate_sync_failed type=%s", type(exc).__name__)
-                ctx, expected = tls.worker_context(root)
+                if self.master:
+                    address, port = self.master.address, self.master.port
+                    expected = self.master.cert
+                    ctx = tls.context(False, root)
+                    ctx.load_verify_locations(cadata=expected)
+                else:
+                    address, port = cfg.hub_address, cfg.hub_port
+                    if refresh:
+                        try:
+                            await self.refresh(root)
+                        except (OSError, ValueError, EOFError) as exc:
+                            log.warning("certificate_sync_failed type=%s", type(exc).__name__)
+                    ctx, expected = tls.worker_context(root)
                 async with asyncio.timeout(12):
                     reader, writer = await asyncio.open_connection(
-                        cfg.hub_address,
-                        cfg.hub_port,
+                        address,
+                        port,
                         ssl=ctx,
                         server_hostname=tls.SERVER_NAME,
                         ssl_shutdown_timeout=2,
@@ -157,6 +171,9 @@ class Worker(HostCommands):
                     welcome = await link.receive()
                     if welcome.get("version") != VERSION or type(welcome.get("paused")) is not bool:
                         raise ValueError("프로토콜 불일치")
+                    if self.replica:
+                        self.replica.restore(welcome["snapshot"])
+                        self.replica.save()
                     self.service.paused = welcome["paused"]
                 delay = 1
                 log.info("worker_ready host=%s", cfg.host)
@@ -168,19 +185,20 @@ class Worker(HostCommands):
                 if link:
                     await link.close()
             await asyncio.sleep(delay)
-            delay = min(30, delay * 2)
+            delay = min(4 if self.master else 30, delay * 2)
 
     async def run(self, shutdown, root=tls.ROOT):
         connection = asyncio.create_task(self.connect(shutdown, root))
-        maintenance = asyncio.create_task(self.maintain(root))
         stop = asyncio.create_task(shutdown.wait())
+        tasks = [connection, stop]
+        if not self.master:
+            tasks.append(asyncio.create_task(self.maintain(root)))
         try:
             await asyncio.wait([connection, stop], return_when=asyncio.FIRST_COMPLETED)
             if connection.done():
                 await connection
         finally:
-            connection.cancel()
-            maintenance.cancel()
-            stop.cancel()
-            await asyncio.gather(connection, maintenance, stop, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         return 0

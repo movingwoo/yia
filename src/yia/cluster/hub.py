@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import secrets
+import ssl
 from collections import Counter
 from dataclasses import dataclass
 
@@ -104,22 +105,67 @@ class Hosts:
         self.busy = Counter()
         self.switching = set()
         self.waking = {}
+        self.replica = None
+        self.members = []
+        self._active = {}
+        self._context = None
+        self.root = tls.ROOT
+        self._sync_lock = asyncio.Lock()
+
+    def roster(self, members):
+        """Trust only the current election's peers. Keep offline names for /hosts."""
+        self.members = members
+        active = {node.cert: node.host for node in members[1:]}
+        if active == self._active and self._context:
+            return
+        self._context = tls.session_context(self.root, active)
+        self._active = active
+        for name, remote in list(self.peers.items()):
+            if active.get(remote.link.peer) != name:
+                remote.link.disconnect()
+        self.certs = {
+            cert: host for cert, host in self.certs.items() if host not in active.values()
+        }
+        self.certs.update(active)
+
+    async def replicate(self):
+        if self.replica and self.peers:
+            async with self._sync_lock:
+                snapshot = self.replica.snapshot()
+                await asyncio.gather(
+                    *(
+                        remote.control("replicate", snapshot=snapshot)
+                        for remote in self.peers.values()
+                    )
+                )
 
     async def start(self, root=tls.ROOT):
         cfg = self.ui.settings
-        if cfg.mode != "hub":
+        if cfg.mode == "auto":
+            listener = tls.context(True, self.root)
+
+            def select(connection, name, original):
+                if name != tls.SERVER_NAME:
+                    return ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
+                connection.context = self._context
+
+            listener.sni_callback = select
+        elif cfg.mode == "hub":
+            self.pairing = Pairing(self, root)
+            listener = self.pairing.listener()
+        else:
             return
-        self.pairing = Pairing(self, root)
         self.server = await asyncio.start_server(
             self.accept,
             cfg.hub_address,
             cfg.hub_port,
-            ssl=self.pairing.listener(),
+            ssl=listener,
             ssl_handshake_timeout=8,
             ssl_shutdown_timeout=2,
             limit=LIMIT,
         )
-        self.maintenance = asyncio.create_task(self.maintain())
+        if self.pairing:
+            self.maintenance = asyncio.create_task(self.maintain())
         log.info("hub_ready workers=%d", len(self.certs))
 
     async def maintain(self):
@@ -135,10 +181,11 @@ class Hosts:
         self.connections.add(task)
         link = Link(reader, writer)
         remote = None
-        name = self.certs.get(link.peer)
+        trusted = self._active if self.replica else self.certs
+        name = trusted.get(link.peer)
         try:
             if writer.get_extra_info("ssl_object").selected_alpn_protocol() == tls.ENROLL:
-                if not link.peer and len(self.connections) - len(self.peers) <= 16:
+                if self.pairing and not link.peer and len(self.connections) - len(self.peers) <= 16:
                     await self.pairing.accept(link)
                 return
             if not link.peer or not name:
@@ -153,7 +200,8 @@ class Hosts:
                     log.warning("worker_rejected host=%s reason=identity_or_version", name)
                     return
                 if hello.get("provision") is True:
-                    await link.send(version=VERSION, policy=policy(self.ui.settings))
+                    if self.pairing:
+                        await link.send(version=VERSION, policy=policy(self.ui.settings))
                     return
                 if name in self.peers:
                     log.warning("worker_rejected host=%s reason=duplicate", name)
@@ -167,11 +215,14 @@ class Hosts:
                 # Discovery can yield to revocation or another connection for this name.
                 if self.certs.get(link.peer) != name or name in self.peers:
                     return
+                if self.replica and self._active.get(link.peer) != name:
+                    return
                 self.ui.router.store.set_state("wake:" + name, record)
                 remote = Remote(self.ui, name, link)
                 self.peers[name] = remote
-                await link.send(version=VERSION, paused=self.ui.service.paused)
-                self.finish_wake(name, "온라인. 워커가 다시 연결됐어요.")
+                state = {"snapshot": self.replica.snapshot()} if self.replica else {}
+                await link.send(version=VERSION, paused=self.ui.service.paused, **state)
+                self.finish_wake(name, "온라인. 서버가 다시 연결됐어요.")
                 log.info("worker_online host=%s", name)
             await link.serve(remote.output)
         except (OSError, EOFError, ValueError, KeyError, TypeError, RecursionError) as exc:
@@ -186,8 +237,11 @@ class Hosts:
         self.cancel_wakes()
         if self.server:
             self.server.close()
-            self.pairing.reset()
-            connections = [self.maintenance, *self.connections]
+            if self.pairing:
+                self.pairing.reset()
+            connections = list(self.connections)
+            if self.maintenance:
+                connections.append(self.maintenance)
             for task in connections:
                 task.cancel()
             await asyncio.gather(*connections, return_exceptions=True)
@@ -249,7 +303,12 @@ class Hosts:
                     await previous.control("leave", address=key.external_id)
             if target != local and target not in self.certs.values():
                 return "전환 중 서버 등록이 해제됐어요. /hosts"
-            self.ui.router.store.set_state(slot, target)
+            if self.replica:
+                self.replica.routes[key.external_id] = target
+                self.replica.save()
+                await self.replicate()
+            else:
+                self.ui.router.store.set_state(slot, target)
         finally:
             self.switching.discard(key)
         selected = f"[{target}] {self.status(target)} · 이 대화의 서버로 선택했어요."
@@ -272,13 +331,22 @@ class Hosts:
     async def dispatch(self, key, user, command, text):
         cfg = self.ui.settings
         slot = "host:" + key.external_id
-        selected = self.ui.router.store.state(slot)
+        selected = (
+            self.replica.routes.get(key.external_id)
+            if self.replica
+            else self.ui.router.store.state(slot)
+        )
         current = selected or cfg.host
         if PREFIX in text:
             await self.ui.send(key, "등록 코드는 워커 터미널에서 yia join 실행 후 입력해 주세요.")
             return
         if command in {"pair", "unpair"}:
             if key.external_id != str(user):
+                return
+            if self.replica:
+                await self.ui.send(
+                    key, "자동 모드에서는 같은 설정의 기기가 슬레이브로 자동 합류해요. /hosts"
+                )
                 return
             if not self.pairing:
                 await self.ui.send(
@@ -304,10 +372,17 @@ class Hosts:
             await self.ui.show_help(key, user, text)
             return
         if command in {"hosts", "start"}:
-            names = sorted({cfg.host, *self.certs.values()})
+            ranks = {node.host: rank for rank, node in enumerate(self.members)}
+            known = {cfg.host, *self.certs.values()}
+            if self.replica and selected:
+                known.add(selected)
+            names = [*ranks, *sorted(known - ranks.keys())]
             lines = []
             for name in names:
                 line = f"{name} · {self.status(name)}"
+                if name in ranks:
+                    rank = ranks[name]
+                    line += f" · 슬레이브 {rank}순위" if rank else " · 마스터"
                 if name == current:
                     line += " · 선택됨"
                 if name in self.waking:

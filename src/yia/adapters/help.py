@@ -39,7 +39,7 @@ SECTIONS = {
             "wake": "현재 서버 깨우기",
             "wake linux1": "서버 선택을 바꾸지 않고 linux1 깨우기",
         },
-        "서버 선택은 DM과 토픽마다 저장돼요. 같은 LAN에서 WoL이 감지된 워커만 깨울 수 있어요.",
+        "서버 선택은 DM과 토픽마다 저장돼요. 같은 LAN에서 WoL이 감지된 기기만 깨울 수 있어요.",
     ),
     "work": (
         "프로젝트",
@@ -82,14 +82,16 @@ PAIRING = {
 }
 
 
-def help_page(topic, *, username, group, can_pair):
+def help_page(topic, *, username, group, can_pair, auto=False):
     topic = topic.strip().lower().removeprefix("/")
     suffix = f"@{username}" if group else ""
     lines = ["야 · 명령어 안내", ""]
     buttons = []
     for key, (title, examples, note) in SECTIONS.items():
         if key == "host":
-            if can_pair:
+            if auto:
+                note += "\n먼저 합류한 기기가 마스터예요. 장애가 나면 /hosts에 표시된 슬레이브 순서대로 승계해요."
+            elif can_pair:
                 examples = examples | PAIRING
                 note += (
                     "\n새 서버에서 yia join 실행 후 코드를 입력하고 DM에서 키 지문을 확인하세요."

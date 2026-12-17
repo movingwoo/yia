@@ -1,5 +1,6 @@
 import asyncio
 import io
+import time
 
 from telegram import InputFile
 from telegram.error import BadRequest, Conflict, InvalidToken, NetworkError, RetryAfter
@@ -24,6 +25,8 @@ class TelegramAdapter(HostCommands):
         self.buttons = Buttons()
         self.background = []
         self.hosts = Hosts(self)
+        self.current = None
+        self.last_poll = time.monotonic()
 
     async def choose(self, key, user, text, choices):
         return await self.buttons.choose(
@@ -65,6 +68,7 @@ class TelegramAdapter(HostCommands):
             username=self.bot.username,
             group=key.external_id != str(user),
             can_pair=self.hosts.can_pair(key, user),
+            auto=self.settings.mode == "auto",
         )
         if query is None:
             await self.send(key, **page)
@@ -77,6 +81,8 @@ class TelegramAdapter(HostCommands):
                 raise
 
     async def dispatch(self, update):
+        if self.current and not self.current():
+            return
         user = update.effective_user
         if not user or user.id not in self.settings.users or user.is_bot:
             return
@@ -113,13 +119,14 @@ class TelegramAdapter(HostCommands):
         await self.hosts.dispatch(key, user.id, command, args if command else text)
 
     async def poll(self, shutdown):
-        offset = None
+        replica = self.hosts.replica
+        offset = replica.offset() if replica else None
         try:
             async with self.bot:
                 await self.hosts.start()
                 workers = [asyncio.create_task(job(shutdown)) for job in self.background]
                 try:
-                    while not shutdown.is_set():
+                    while not shutdown.is_set() and (not self.current or self.current()):
                         try:
                             updates = await self.bot.get_updates(
                                 offset=offset,
@@ -136,6 +143,12 @@ class TelegramAdapter(HostCommands):
                             except TimeoutError:
                                 pass
                             continue
+                        self.last_poll = time.monotonic()
+                        if self.current and not self.current():
+                            break
+                        if updates and replica:
+                            replica.received(updates[-1].update_id + 1)
+                            await self.hosts.replicate()
                         for update in updates:
                             self.spawn(self.dispatch(update))
                             offset = update.update_id + 1
@@ -146,9 +159,10 @@ class TelegramAdapter(HostCommands):
                         worker.cancel()
                     await asyncio.gather(*workers, return_exceptions=True)
                     await self.service.stop_all()
-                    for task in self.tasks:
+                    tasks = list(self.tasks)
+                    for task in tasks:
                         task.cancel()
-                    await asyncio.gather(*self.tasks, return_exceptions=True)
+                    await asyncio.gather(*tasks, return_exceptions=True)
             return 0
         except Conflict:
             return 3
