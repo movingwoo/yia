@@ -79,6 +79,19 @@ DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인�
 
 브라우저 인증은 CLI 안내에 따릅니다. Codex 기기 코드 로그인이 계정에서 비활성화된 경우 같은 CLI에서 `login`을 사용합니다. Claude의 브라우저 없는 계정은 전용 계정에서 `claude setup-token`을 실행하고 출력된 장기 토큰을 해당 계정의 보호된 실행 환경 `CLAUDE_CODE_OAUTH_TOKEN`으로만 전달할 수 있습니다. 토큰은 저장소에 두지 마세요. 실제로 사용하는 로그인 방식은 각 번들 CLI에서 확인합니다. `providers.toml`의 `plan_note`는 기록용입니다.
 
+### 실행과 종료
+
+저장소 루트에서 기기에 맞는 스크립트를 실행하세요.
+
+| 기기 | 기동 | 상태 확인 | 종료 |
+|---|---|---|---|
+| Linux | `./scripts/linux/start.sh` | `./scripts/linux/status.sh` | `./scripts/linux/stop.sh` |
+| Mac | `./scripts/macos/start.sh` | `./scripts/macos/status.sh` | `./scripts/macos/stop.sh` |
+
+현재 설치 폴더에 연결된 [systemd 서비스](#linux)나 [LaunchAgent](#macos)가 있으면 해당 서비스를 제어합니다. Linux 시스템 서비스의 기동·종료에는 `sudo`가 필요할 수 있습니다. 서비스가 없으면 `.venv/bin/yia`로 백그라운드에서 실행합니다. 기동 시 `.env`를 읽으며, 등록된 워커는 이 파일 없이도 실행할 수 있습니다. 종료해도 다음 부팅이나 로그인 시 자동 실행 설정은 유지됩니다.
+
+`status.sh`는 이 기기의 실행 상태와 실행 중인 PID를 표시합니다. 실행 중이면 종료 코드가 0입니다. Telegram 연결과 마스터·슬레이브 역할은 `/hosts`에서 확인하세요.
+
 ### Telegram 연결
 
 1. DM에서 `/hosts`로 접속 상태를 확인하고 `/host mac`처럼 서버를 선택한 다음 `/status`로 확인합니다. 같은 토큰으로 여러 프로세스가 Telegram을 폴링하지 않도록 합니다.

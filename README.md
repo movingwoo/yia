@@ -41,6 +41,8 @@ cp -n config/projects.example.toml config/projects.toml
 uv run --frozen --env-file .env yia run
 ```
 
+백그라운드 실행, 상태 확인과 종료에는 [Linux·macOS용 스크립트](docs/operations.md#실행과-종료)를 사용하세요.
+
 백그라운드 수동 실행은 `uv run --frozen --env-file .env yia start`, 조회·종료는 `.venv/bin/yia status`와 `.venv/bin/yia stop`을 사용합니다. systemd나 launchd에서는 `yia run` 한 개만 띄웁니다.
 
 업데이트 후에는 `yia start`와 `yia run`이 시작할 때마다 `.env.example`과 로컬 설정을 점검합니다. 동기화 안내가 나오면 저장소 루트에서 `.venv/bin/yia sync-env`를 실행하세요. 기존 토큰과 기기별 값은 유지됩니다. [변경 사항 미리 보기와 기본값 적용](docs/operations.md#환경-설정-동기화)을 참고하세요.
