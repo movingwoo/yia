@@ -13,22 +13,46 @@
 data/
 runtime/
 worker.json
+worker.json.*
 *.key
 *.key.*
 *.pem
 *.pem.*
 *.crt
+*.crt.*
 *.p12
+*.p12.*
 *.pfx
-.codex/auth.json
-.claude.json
-.claude/.credentials.json
-.claude/settings.local.json
+*.pfx.*
 *.db*
 *.sqlite*
 *.log
 *.log.*
 *.pid
+
+# Local CLI credentials, transcripts and backups. Keep shared project settings visible.
+**/.codex/auth.json
+**/.codex/auth.json.*
+**/.codex/history.jsonl*
+**/.codex/sessions/
+**/.codex/archived_sessions/
+**/.codex/shell_snapshots/
+.claude.json
+.claude.json.*
+**/.claude/.credentials.json
+**/.claude/.credentials.json.*
+**/.claude/settings.local.json
+**/.claude/settings.local.json.*
+**/.claude/history.jsonl*
+**/.claude/projects/
+**/.claude/file-history/
+**/.claude/backups/
+**/.claude/debug/
+
+# Telegram Desktop exports used to look up the account ID.
+/result.json
+DataExport_*/
+ChatExport_*/
 
 # Local tools and Python build/test artifacts.
 .venv/
@@ -44,6 +68,9 @@ __pycache__/
 htmlcov/
 build/
 dist/
+/yia-v*-linux.tar.gz
+/yia-v*-macos.tar.gz
+/SHA256SUMS
 .watch/
 report.txt
 

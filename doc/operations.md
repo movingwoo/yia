@@ -4,6 +4,8 @@
 
 릴리스의 `yia/` 설치 폴더에서 명령을 실행합니다. [소스 설치](release.md#소스-설치)를 사용한다면 저장소 루트에서 실행합니다. 단독 실행, [자동 승계](cluster.md#자동-승계)와 고정 허브는 [설치와 설정 파일 준비](../README.md#1-설치와-설정-파일-준비)를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 고정 워커는 [워커 등록](cluster.md#워커-등록)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
 
+배포판은 Linux(glibc, x86_64 또는 ARM64)와 Apple Silicon Mac을 지원합니다. Mac에서는 Rosetta를 끈 터미널에서 설치하세요. 첫 설치에는 인터넷 연결과 `tar`가 필요합니다. 설치된 uv가 없으면 `curl`과 `sha256sum` 또는 `shasum`을 사용해 uv를 내려받고 검증합니다. 설치 후에는 가상환경과 서비스가 참조하는 설치 폴더의 위치를 유지하세요.
+
 | 설정 | 의미 |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | BotFather에서 발급한 토큰. 자동 승계는 모든 기기에 같은 토큰을 넣습니다. 고정 워커에서는 비웁니다. |
@@ -204,10 +206,13 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 
 ### 릴리스 설치본
 
-- `./update.sh --check`는 설치 버전과 최신 정식 버전을 비교합니다. `./update.sh`는 더 새 버전이 있을 때만 진행합니다. 별도 GitHub 인증과 Git 설치는 필요 없습니다.
-- 공개 릴리스의 [자산 메타데이터](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)에 있는 SHA-256과 다운로드를 대조합니다. 최초 설치는 릴리스의 `SHA256SUMS`와 `sha256sum 파일명`(Linux) 또는 `shasum -a 256 파일명`(Mac) 결과를 직접 비교할 수 있습니다.
-- 새 버전의 설치가 끝나야 기존 봇을 중지합니다. `current`를 새 버전으로 바꾸고 `.env`의 누락 항목을 추가한 뒤 실행 중이던 봇만 재시작합니다. 기동 확인은 로컬 프로세스 기준입니다. Telegram에서 `/status`, `/hosts`도 확인하세요.
-- 환경 동기화나 재기동 확인이 실패하면 이전 버전과 변경 전 환경 설정으로 복귀를 시도합니다. 이전 버전 폴더는 `app/`에 남습니다. DB는 자동으로 되돌리지 않습니다. 업데이트 전 아래 백업 절차를 확인하세요.
+**처음 설치할 때**는 받은 압축파일에 `sha256sum 파일명`(Linux) 또는 `shasum -a 256 파일명`(Mac)을 실행하고 같은 릴리스의 `SHA256SUMS`에서 해당 파일의 값과 비교하세요.
+
+**이미 설치했다면** [데이터를 백업](#점검과-백업)한 뒤 설치 폴더에서 `./update.sh`를 실행하세요. 공개 저장소에 더 새 정식 릴리스가 있을 때만 설치합니다. Git이나 GitHub 로그인이 필요 없습니다. 새 버전이 있는지만 확인하려면 `./update.sh --check`를 사용하세요. 이 확인 단계는 선택 사항입니다.
+
+- 스크립트가 [릴리스 파일의 SHA-256](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 검증하고 새 버전을 `app/` 아래 별도 폴더에 설치합니다. 기존 `.env` 값과 `config/`, `data/`, 작업 폴더를 유지합니다.
+- 설치가 끝나면 실행 중인 봇을 중지하고 `current`를 새 버전으로 바꿉니다. `.env`에 누락된 항목을 추가하고 실행 중이던 봇만 재시작합니다. 기동 확인은 로컬 프로세스 기준입니다. Telegram에서 `/status`, `/hosts`도 확인하세요.
+- 설정 동기화나 재기동에 실패하면 이전 버전과 변경 전 환경 설정으로 복귀를 시도합니다. 이전 버전 폴더는 `app/`에 남습니다. DB는 자동으로 되돌리지 않습니다.
 - 여러 기기를 운영하면 한 대씩 업데이트하고 연결 상태를 확인하세요. 버전 간 호환성이 바뀌는 경우 해당 릴리스의 전환 절차를 따르세요.
 
 ### 소스 설치에서 릴리스로 전환
@@ -224,28 +229,35 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 - 각 서버는 일일 점검에서 로그인한 백엔드의 모델 목록을 직전 성공 기록과 비교합니다. 모델 추가·제외, 별칭, 기본 모델, 추론 강도 변경을 Telegram으로 알립니다. 첫 조회는 비교 기준만 저장합니다. 빈 응답이나 조회 실패 시 기존 기록과 선택을 유지합니다. 선택한 모델이나 강도가 사라지면 `/model`에서 다시 선택하거나 `/model default`로 복구하세요.
 - GitHub Nightly는 매일 한국 시각 03시 27분에 최신 SDK 호환성, 번들 모델 목록과 정책 문서를 확인합니다. 빈 임시 홈에서 로그인과 프롬프트 없이 수집하므로 서버별 계정에 표시되는 모델과 다를 수 있습니다. 최초 실행과 캐시 만료 후에는 새 기준을 저장합니다. 기본 브랜치에서 변경이나 실패를 감지하면 `yia-nightly` 이슈를 만듭니다. 호스트는 최근 성공이 48시간 넘게 없거나 새 이슈·릴리스가 나타나면 알립니다. 성공 기록이 한 건도 없다면 빈 목록을 처음 확인한 시점부터 48시간을 잽니다.
 - 같은 시각에 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#schedule)이 `openai-codex`와 `claude-agent-sdk`의 버전 업데이트를 확인합니다. 새 버전은 한 PR로 묶습니다. Nightly 수동 실행과 별개로 동작합니다. PR에서 `pyproject.toml`, `uv.lock`과 Linux·macOS CI 결과를 검토하고 병합하세요. 서버 반영은 설치 방식에 맞는 업데이트 절차를 따릅니다.
-- 업데이트 전 로그와 `/usage`를 확인하고 DB를 SQLite 백업 API로 백업하세요. 실행 중인 WAL 파일과 분리하여 DB 본체만 복사하면 최근 데이터가 누락될 수 있습니다.
+
+업데이트 전 로그와 `/usage`를 확인하세요. 아래 명령은 기존 DB를 읽기 전용으로 열고 SQLite 백업 API로 `data/`에 사본을 만듭니다. 실행 중인 DB 파일만 복사하면 WAL에 남은 최근 데이터가 누락될 수 있습니다.
 
 ```bash
 .venv/bin/python - <<'PY'
 from datetime import UTC, datetime
+import os
 import sqlite3
-stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-with sqlite3.connect("data/yia.db") as src, sqlite3.connect(f"data/yia-{stamp}.db") as dst:
+os.umask(0o077)
+stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+backup = f"data/yia-{stamp}.db"
+with sqlite3.connect("file:data/yia.db?mode=ro", uri=True) as src, sqlite3.connect(backup) as dst:
     src.backup(dst)
+print(backup)
 PY
 ```
 
+출력된 DB 사본과 `.env`, `config/`, 사용 중인 `data/tls/`를 설치 폴더 밖의 안전한 위치에 보관하세요. 작업 파일은 별도로 백업하세요.
+
 ### 소스 설치본 업데이트
 
-시스템 서비스로 소스를 운영하는 경우 CI를 통과한 태그를 선택해 Linux부터 수동으로 적용합니다. 아래 `TAG`에는 선택한 태그를 지정합니다.
+Git으로 설치했다면 [백업](#점검과-백업) 후 저장소 루트에서 아래 명령을 실행하세요. `TAG`는 적용할 정식 릴리스 태그로 바꾸세요. [실행 방식에 맞는 명령](#실행과-종료)으로 봇을 먼저 중지하고 작업 중인 변경 사항을 보존하세요.
 
 ```bash
-git fetch --tags
-git checkout "$TAG"
+TAG=v0.1.0
+git fetch origin --tags
+git switch --detach "refs/tags/$TAG"
 uv sync --locked --no-dev --python 3.12
-sudo systemctl restart yia
-journalctl -u yia -n 50
+.venv/bin/yia sync-env
 ```
 
-하루 동안 관측한 후 Mac에 같은 태그를 적용하고 `launchctl kickstart -k "gui/$(id -u)/com.movingwoo.yia"`로 재시작합니다. 실패하면 서비스를 내리고 직전 태그와 잠금 파일로 돌아갑니다. 스키마가 바뀌었다면 현 DB도 따로 보존하고 백업 복구에 따른 데이터 손실 범위를 검토한 뒤 호환되는 백업으로 복구합니다. 봇에 배포 명령은 없습니다.
+[기존 방식으로 봇을 시작](#실행과-종료)하고 Telegram에서 `/status`를 확인하세요. Linux 시스템 서비스 로그는 `journalctl -u yia -n 50`으로 확인할 수 있습니다. 업데이트에 실패하면 봇을 중지한 뒤 직전 태그와 잠금 파일로 돌아갑니다. 스키마가 바뀌었다면 현 DB도 따로 보존하고 백업 복구에 따른 데이터 손실 범위를 검토한 뒤 호환되는 백업으로 복구합니다.

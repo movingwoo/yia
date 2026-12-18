@@ -34,7 +34,7 @@ DM에서 `/host`와 `/status`로 현재 서버와 작업 경로를 확인하세�
 | 대화 | `/status`, `/usage` | 모델과 컨텍스트 점유율, 보관 기록 수, DM 작업 경로·승인 설정, 선택한 서버의 오늘과 이번 주 사용량 |
 | 대화 | `/use codex`, `/use claude` | 같은 채팅에서 백엔드별 스레드 전환 |
 | 대화 | `/model`, `/model gpt-6.3-astra high`, `/model sonnet`, `/model default` | [현재 모델과 목록 확인, 버튼 또는 명령으로 모델·추론 강도 선택, 기본값 복구](operations.md#모델-선택) |
-| 대화 | `/new`, `/undo`, `/compact` | 현재 스레드 보관 후 새 대화 시작, 이전 스레드 복구, 지원되는 백엔드에서 수동 압축 |
+| 대화 | `/new`, `/undo`, `/compact` | 현재 스레드 보관 후 새 대화 시작, 이전 스레드 복구, Codex 대화 수동 압축. Claude는 CLI에서 자동 압축 |
 | 대화 | `/clean`, `/clean 7` | [보관 기록 정리](#보관-기록-정리). 기본 30일 또는 지정한 일수 이상 지난 기록을 확인 후 삭제 |
 | 기억 | `/remember 차를 좋아해`, `/memory`, `/forget 1` | 선택한 서버의 공통 기억 추가·조회·삭제 |
 | 서버 | `/hosts`, `/host`, `/host linux1` | 접속 상태 목록, 현재 서버 확인, DM 또는 토픽에서 사용할 서버 선택 |
