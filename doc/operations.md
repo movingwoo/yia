@@ -4,13 +4,15 @@
 
 릴리스의 `yia/` 설치 폴더에서 명령을 실행합니다. [소스 설치](release.md#소스-설치)를 사용한다면 저장소 루트에서 실행합니다. 단독 실행, [자동 승계](cluster.md#자동-승계)와 고정 허브는 [설치와 설정 파일 준비](../README.md#1-설치와-설정-파일-준비)를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 고정 워커는 [워커 등록](cluster.md#워커-등록)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
 
+배포판은 Linux(glibc, x86_64 또는 ARM64)와 Apple Silicon Mac을 지원합니다. Mac에서는 Rosetta를 끈 터미널에서 설치하세요. 첫 설치에는 인터넷 연결과 `tar`가 필요합니다. 설치된 uv가 없으면 `curl`과 `sha256sum` 또는 `shasum`을 사용해 uv를 내려받고 검증합니다. 설치 후에는 가상환경과 서비스가 참조하는 설치 폴더의 위치를 유지하세요.
+
 | 설정 | 의미 |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | BotFather에서 발급한 토큰. 자동 승계는 모든 기기에 같은 토큰을 넣습니다. 고정 워커에서는 비웁니다. |
 | `TELEGRAM_ALLOWED_USER_IDS` | 쉼표로 구분한 [Telegram 사용자 숫자 ID](#telegram-사용자-id-확인). 이 앱은 하나의 소유자를 가정합니다. |
 | `YIA_MODE` | `standalone`(기본), `auto`(자동 승계), `hub`, `worker` 중 하나 |
 | `YIA_HOST_NAME`, `YIA_IDENTITY` | 고유한 서버명과 기억 소유자 이름. 서버명은 영문 소문자로 시작하는 1~32자의 소문자·숫자·밑줄·하이픈 조합입니다. |
-| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 자동 승계는 로컬 IPv4와 UDP·TCP 포트(기본 `0.0.0.0`, `9743`). 고정 허브의 수신 주소와 워커의 접속 주소는 기본 `127.0.0.1`, TCP `9743`입니다. |
+| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 자동 승계의 기본 수신 주소는 `0.0.0.0`(UDP·TCP `9743`), 고정 허브는 `127.0.0.1`(TCP `9743`)입니다. 고정 워커는 비워 두면 등록 코드의 주소와 포트를 사용합니다. |
 | `YIA_PEERS` | 자동 승계 전용. 비우면 같은 LAN에서 자동 발견합니다. 직접 연결 시 다른 모든 기기의 `IPv4[:포트]`를 쉼표로 구분합니다. |
 | `YIA_WAKE_MACS` | 선택 사항. 깨우기 신호를 보내는 서버에서 ARP 조회가 제한될 때 상대의 유선 MAC을 지정합니다. [워커 깨우기](cluster.md#워커-깨우기)를 확인하세요. |
 | `YIA_HUB_PUBLIC_ADDRESS` | 고정 허브 전용. 등록 코드에 넣을 허브 IP 또는 DNS 이름. 생략하면 수신 주소를 사용합니다. `0.0.0.0`이나 `::`에서 수신할 때는 필수입니다. |
@@ -21,9 +23,9 @@
 | `YIA_YOLO` | 기본 `false`. `true`면 DM에서 폴더 내 작업을 선택한 뒤 도구별 승인을 생략합니다. 일반 CLI는 매번 별도 선택이 필요합니다. [작업 승인과 위험](security.md#작업-승인)을 확인하세요. |
 | `YIA_WEB_SEARCH` | live, cached, indexed, disabled. Claude는 활성과 비활성만 구분합니다. |
 | `YIA_APPROVAL_TIMEOUT_SECONDS`, `YIA_COMPACT_THRESHOLD` | 승인 만료 600초, 자동 압축 임계치 0.75 |
-| `YIA_TIMEZONE`, `YIA_JOB_GRACE_MINUTES` | 기본 Asia/Seoul, 보충 실행 유예 30분 |
-| `YIA_GROUP_ID`, `YIA_GENERAL_TOPIC_ID` | 개인 슈퍼그룹의 음수 ID, General을 사용하면 허브와 워커에 모두 1. 미사용 시 0 |
-| `YIA_NOTIFY_TARGET` | 알림을 받는 사용자 ID 또는 `그룹ID:토픽ID`. 비우면 허용된 가장 작은 사용자 ID로 DM |
+| `YIA_TIMEZONE`, `YIA_JOB_GRACE_MINUTES` | 기본 Asia/Seoul, 보충 실행 유예 30분. 0이면 예약 시각이 속한 분에만 실행 |
+| `YIA_GROUP_ID`, `YIA_GENERAL_TOPIC_ID` | 개인 슈퍼그룹의 음수 ID, General을 사용하면 1. 미사용 시 0. 고정 워커는 비워 두면 등록 당시 허브 설정 사용 |
+| `YIA_NOTIFY_TARGET` | 알림을 받는 사용자 ID 또는 `그룹ID:토픽ID`. 비우면 고정 워커는 등록 당시 허브 설정을 사용하고, 다른 모드에서는 허용된 가장 작은 사용자 ID로 DM을 보냅니다. |
 | `YIA_VERSION_DIR` | 기존 `linux`와 `mac` 두 호스트의 버전 파일 공유 경로. 허브·워커 구성에서는 비워 두세요. |
 | `YIA_GITHUB_REPOSITORY`, `YIA_GITHUB_TOKEN` | `owner/repo` 및 필요 시 Actions·Contents·Issues 읽기 전용 토큰. 저장소를 비우면 GitHub 점검이 꺼집니다. |
 | `DISABLE_AUTOUPDATER` | 1. 두 CLI 모두 SDK와 함께 고정한 번들을 사용합니다. |
@@ -143,7 +145,7 @@ DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인�
 ### Telegram 연결
 
 1. DM에서 `/hosts`로 접속 상태를 확인하고 `/host mac`처럼 서버를 선택한 다음 `/status`로 확인합니다. 같은 토큰으로 여러 프로세스가 Telegram을 폴링하지 않도록 합니다.
-2. 그룹에서 토픽별 서버 선택이나 프로젝트 연결을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다.
+2. 그룹에서 토픽별 서버 선택이나 프로젝트 연결을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. 자동 승계는 `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다. 고정 워커는 두 값을 비워 두면 [등록 시 허브 설정을 받습니다](cluster.md#워커-등록).
 3. 작업할 토픽에서 `/host@봇이름 mac`처럼 서버를 선택합니다. 알림 전용 토픽은 제외합니다. 프로젝트 연결은 서버가 각각 보관하므로 서버 전환 후 `/status@봇이름`을 확인하세요.
 4. 테스트 가능한 별도 Git 저장소를 `config/projects.toml`에 절대 경로로 등록하고 재시작합니다. 토픽에서 `/bind@봇이름 프로젝트명`을 보냅니다. 처음에는 실서비스 키가 없는 폐기 가능한 저장소를 사용합니다.
 5. 예약은 한 호스트에만 등록합니다. 알림 대상은 등록 당시 값입니다. 변경한 경우 기존 예약의 대상을 확인하고 필요한 예약을 다시 만드세요.
@@ -204,10 +206,13 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 
 ### 릴리스 설치본
 
-- `./update.sh --check`는 설치 버전과 최신 정식 버전을 비교합니다. `./update.sh`는 더 새 버전이 있을 때만 진행합니다. 별도 GitHub 인증과 Git 설치는 필요 없습니다.
-- 공개 릴리스의 [자산 메타데이터](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)에 있는 SHA-256과 다운로드를 대조합니다. 최초 설치는 릴리스의 `SHA256SUMS`와 `sha256sum 파일명`(Linux) 또는 `shasum -a 256 파일명`(Mac) 결과를 직접 비교할 수 있습니다.
-- 새 버전의 설치가 끝나야 기존 봇을 중지합니다. `current`를 새 버전으로 바꾸고 `.env`의 누락 항목을 추가한 뒤 실행 중이던 봇만 재시작합니다. 기동 확인은 로컬 프로세스 기준입니다. Telegram에서 `/status`, `/hosts`도 확인하세요.
-- 환경 동기화나 재기동 확인이 실패하면 이전 버전과 변경 전 환경 설정으로 복귀를 시도합니다. 이전 버전 폴더는 `app/`에 남습니다. DB는 자동으로 되돌리지 않습니다. 업데이트 전 아래 백업 절차를 확인하세요.
+**처음 설치할 때**는 받은 압축파일에 `sha256sum 파일명`(Linux) 또는 `shasum -a 256 파일명`(Mac)을 실행하고 같은 릴리스의 `SHA256SUMS`에서 해당 파일의 값과 비교하세요.
+
+**이미 설치했다면** [데이터를 백업](#점검과-백업)한 뒤 설치 폴더에서 `./update.sh`를 실행하세요. 공개 저장소에 더 새 정식 릴리스가 있을 때만 설치합니다. Git이나 GitHub 로그인이 필요 없습니다. 새 버전이 있는지만 확인하려면 `./update.sh --check`를 사용하세요. 이 확인 단계는 선택 사항입니다.
+
+- 스크립트가 [릴리스 파일의 SHA-256](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 검증하고 새 버전을 `app/` 아래 별도 폴더에 설치합니다. 기존 `.env` 값과 `config/`, `data/`, 작업 폴더를 유지합니다.
+- 설치가 끝나면 실행 중인 봇을 중지하고 `current`를 새 버전으로 바꿉니다. `.env`에 누락된 항목을 추가하고 실행 중이던 봇만 재시작합니다. 기동 확인은 로컬 프로세스 기준입니다. Telegram에서 `/status`, `/hosts`도 확인하세요.
+- 설정 동기화나 재기동에 실패하면 이전 버전과 변경 전 환경 설정으로 복귀를 시도합니다. 이전 버전 폴더는 `app/`에 남습니다. DB는 자동으로 되돌리지 않습니다.
 - 여러 기기를 운영하면 한 대씩 업데이트하고 연결 상태를 확인하세요. 버전 간 호환성이 바뀌는 경우 해당 릴리스의 전환 절차를 따르세요.
 
 ### 소스 설치에서 릴리스로 전환
@@ -224,28 +229,35 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 - 각 서버는 일일 점검에서 로그인한 백엔드의 모델 목록을 직전 성공 기록과 비교합니다. 모델 추가·제외, 별칭, 기본 모델, 추론 강도 변경을 Telegram으로 알립니다. 첫 조회는 비교 기준만 저장합니다. 빈 응답이나 조회 실패 시 기존 기록과 선택을 유지합니다. 선택한 모델이나 강도가 사라지면 `/model`에서 다시 선택하거나 `/model default`로 복구하세요.
 - GitHub Nightly는 매일 한국 시각 03시 27분에 최신 SDK 호환성, 번들 모델 목록과 정책 문서를 확인합니다. 빈 임시 홈에서 로그인과 프롬프트 없이 수집하므로 서버별 계정에 표시되는 모델과 다를 수 있습니다. 최초 실행과 캐시 만료 후에는 새 기준을 저장합니다. 기본 브랜치에서 변경이나 실패를 감지하면 `yia-nightly` 이슈를 만듭니다. 호스트는 최근 성공이 48시간 넘게 없거나 새 이슈·릴리스가 나타나면 알립니다. 성공 기록이 한 건도 없다면 빈 목록을 처음 확인한 시점부터 48시간을 잽니다.
 - 같은 시각에 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#schedule)이 `openai-codex`와 `claude-agent-sdk`의 버전 업데이트를 확인합니다. 새 버전은 한 PR로 묶습니다. Nightly 수동 실행과 별개로 동작합니다. PR에서 `pyproject.toml`, `uv.lock`과 Linux·macOS CI 결과를 검토하고 병합하세요. 서버 반영은 설치 방식에 맞는 업데이트 절차를 따릅니다.
-- 업데이트 전 로그와 `/usage`를 확인하고 DB를 SQLite 백업 API로 백업하세요. 실행 중인 WAL 파일과 분리하여 DB 본체만 복사하면 최근 데이터가 누락될 수 있습니다.
+
+업데이트 전 로그와 `/usage`를 확인하세요. 아래 명령은 기존 DB를 읽기 전용으로 열고 SQLite 백업 API로 `data/`에 사본을 만듭니다. 실행 중인 DB 파일만 복사하면 WAL에 남은 최근 데이터가 누락될 수 있습니다.
 
 ```bash
 .venv/bin/python - <<'PY'
 from datetime import UTC, datetime
+import os
 import sqlite3
-stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-with sqlite3.connect("data/yia.db") as src, sqlite3.connect(f"data/yia-{stamp}.db") as dst:
+os.umask(0o077)
+stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+backup = f"data/yia-{stamp}.db"
+with sqlite3.connect("file:data/yia.db?mode=ro", uri=True) as src, sqlite3.connect(backup) as dst:
     src.backup(dst)
+print(backup)
 PY
 ```
 
+출력된 DB 사본과 `.env`, `config/`, 사용 중인 `data/tls/`를 설치 폴더 밖의 안전한 위치에 보관하세요. 작업 파일은 별도로 백업하세요.
+
 ### 소스 설치본 업데이트
 
-시스템 서비스로 소스를 운영하는 경우 CI를 통과한 태그를 선택해 Linux부터 수동으로 적용합니다. 아래 `TAG`에는 선택한 태그를 지정합니다.
+Git으로 설치했다면 [백업](#점검과-백업) 후 저장소 루트에서 아래 명령을 실행하세요. `TAG`는 적용할 정식 릴리스 태그로 바꾸세요. [실행 방식에 맞는 명령](#실행과-종료)으로 봇을 먼저 중지하고 작업 중인 변경 사항을 보존하세요.
 
 ```bash
-git fetch --tags
-git checkout "$TAG"
+TAG=v0.1.0
+git fetch origin --tags
+git switch --detach "refs/tags/$TAG"
 uv sync --locked --no-dev --python 3.12
-sudo systemctl restart yia
-journalctl -u yia -n 50
+.venv/bin/yia sync-env
 ```
 
-하루 동안 관측한 후 Mac에 같은 태그를 적용하고 `launchctl kickstart -k "gui/$(id -u)/com.movingwoo.yia"`로 재시작합니다. 실패하면 서비스를 내리고 직전 태그와 잠금 파일로 돌아갑니다. 스키마가 바뀌었다면 현 DB도 따로 보존하고 백업 복구에 따른 데이터 손실 범위를 검토한 뒤 호환되는 백업으로 복구합니다. 봇에 배포 명령은 없습니다.
+[기존 방식으로 봇을 시작](#실행과-종료)하고 Telegram에서 `/status`를 확인하세요. Linux 시스템 서비스 로그는 `journalctl -u yia -n 50`으로 확인할 수 있습니다. 업데이트에 실패하면 봇을 중지한 뒤 직전 태그와 잠금 파일로 돌아갑니다. 스키마가 바뀌었다면 현 DB도 따로 보존하고 백업 복구에 따른 데이터 손실 범위를 검토한 뒤 호환되는 백업으로 복구합니다.

@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -12,11 +14,14 @@ import pytest
 from conftest import message
 from cryptography.hazmat.primitives import serialization
 
+from yia import envsync
 from yia.cluster import join, pairing, tls
 from yia.cluster.hub import Hosts
 from yia.cluster.link import VERSION, Link, policy
 from yia.cluster.worker import Worker
 from yia.settings import Settings, worker_environment
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -90,6 +95,30 @@ async def login(a, cfg):
     except BaseException:
         await link.close()
         raise
+
+
+async def test_installed_worker_inherits_hub_port_and_group_on_join_and_restart(hub, monkeypatch):
+    a = hub
+    a.settings = a.ui.settings = replace(a.settings, group=-123, general=1, notify="-123:7")
+    for example in (ROOT / "config").glob("*.example.toml"):
+        shutil.copy(example, Path("config") / example.name.replace(".example.", "."))
+    shutil.copy(ROOT / ".env.example", envsync.TEMPLATE)
+    assert envsync.run() == 0
+    env = envsync.parse(envsync.LOCAL.read_text(), envsync.LOCAL)
+    env.update(YIA_MODE="worker", YIA_HOST_NAME="mac")
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    await register(a)
+    monkeypatch.setattr("yia.settings.WORKER_PROFILE", a.client / "worker.json")
+    cfg = Settings.load()
+    assert cfg.hub_port == a.port and policy(cfg) == policy(a.settings)
+    link = await login(a, cfg)
+    await link.close()
+    # A deliberate policy override must not silently adopt a different group.
+    monkeypatch.setenv("YIA_GROUP_ID", "-456")
+    monkeypatch.setenv("YIA_NOTIFY_TARGET", "100")
+    assert Settings.load().group == -456
 
 
 async def test_pair_hot_add_persist_unpair(hub):

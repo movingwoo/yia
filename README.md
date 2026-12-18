@@ -2,82 +2,89 @@
 
 **야!!!**
 
-Telegram에서 Codex나 Claude와 대화하고, 코드 수정과 예약 알림을 요청할 수 있는 개인 비서입니다. Linux와 Mac 한 대씩 연결하면 한쪽이 꺼졌을 때 다른 기기가 봇을 이어받을 수 있습니다.
+Codex 또는 Claude로 서버를 컨트롤하는 Telegram 개인 비서입니다.
+
+[설치](#1-설치와-설정-파일-준비) · [Telegram 명령어](doc/commands.md) · [여러 기기 연결](doc/cluster.md) · [보안과 비용](doc/security.md) · [전체 문서](doc/README.md)
+
+| 봇에게 보내는 메시지 예시 | 동작 예시 |
+|---|---|
+| `notes-app에서 로그인 처리하는 코드 찾아줘` | 선택한 기기의 작업 폴더에서 소스를 읽고 설명합니다. |
+| `/work notes-app 로그인 테스트 추가해줘` | 작업 폴더와 요청을 보여 주고 실행 모드를 묻습니다. |
+| `/remind 18:00 장보기` | 다음 18시에 모델 호출 없이 한 번 알림을 보냅니다. |
+| `/job add morning "0 8 * * 1-5" 오늘의 뉴스 요약` | 평일 오전 8시에 모델이 작성한 요약을 보냅니다. |
+
+여러 서버를 연결 시 `/host`로 대화마다 작업할 기기를 고르거나 [자동 승계](doc/cluster.md#자동-승계)를 설정할 수 있습니다.  
+파일, 대화 기록, 예약은 각 기기에 저장됩니다..
+
+> [!IMPORTANT]
+> **반드시 봇 전용 OS 계정을 쓰고 Telegram 허용 목록에는 본인만 등록하세요.**  
+> **일반 CLI** 모드에서는 봇 계정의 다른 폴더와 인증 정보에 접근하여 추가 승인 없이 외부 통신이 가능합니다.  
+> [작업별 권한과 주의 사항](doc/security.md#작업-승인)을 확인하세요.
 
 ## 1. 설치와 설정 파일 준비
 
-첫 릴리스가 나오기 전에는 [소스 설치 안내](doc/release.md#소스-설치)를 따라 하세요.
+[최신 릴리스](https://github.com/movingwoo/yia/releases/latest)에서 운영체제에 맞는 압축파일을 다운로드 합니다.  
+직접 개발 시 [소스 설치 안내](doc/release.md#소스-설치)를 참조합니다.
 
-[최신 릴리스 다운로드](https://github.com/movingwoo/yia/releases/latest)에서 **Assets**를 열고 기기에 맞는 파일 하나를 받으세요. 아래의 `v0.1.0`은 예시입니다. 실제 버전에 맞춰 파일명을 바꾸세요.
+실행할 계정으로 압축을 풀어 설치합니다.
 
-| 기기 | 다운로드할 파일 |
+| 지원 환경 | 압축 풀기 |
 |---|---|
-| Linux (glibc, x86_64 또는 ARM64) | `yia-v0.1.0-linux.tar.gz` |
-| macOS (Apple Silicon 또는 Intel) | `yia-v0.1.0-macos.tar.gz` |
-
-압축파일을 설치할 위치로 옮긴 뒤 터미널에서 해당 폴더를 여세요. **기존 `yia/` 폴더가 있다면 [업데이트](#업데이트)를 먼저 확인하세요.**
-
-```bash
-# Linux
-tar -xzf yia-v0.1.0-linux.tar.gz
-```
-
-```bash
-# macOS
-tar -xzf yia-v0.1.0-macos.tar.gz
-```
-
-두 운영체제 모두 봇을 실행할 사용자 계정으로 다음 명령을 실행하세요.
+| Linux · glibc · x86_64 또는 ARM64 | `tar -xzf yia-v0.1.0-linux.tar.gz` |
+| macOS · Apple Silicon (arm64) | `tar -xzf yia-v0.1.0-macos.tar.gz` |
 
 ```bash
 cd yia
 ./install.sh
 ```
 
-첫 설치에는 인터넷 연결과 `curl`, `tar`, `sha256sum` 또는 `shasum`이 필요합니다. 설치 스크립트가 uv와 Python 3.12, 의존성을 준비하고 `.env`와 `config/`를 생성합니다. 설치 후에는 폴더 위치를 유지하세요. Git과 GitHub 로그인 없이 설치할 수 있습니다.
+설치 스크립트를 통해 uv, Python 3.12와 의존성을 준비하고 `.env`와 `config/`를 생성합니다.  
 
 ## 2. Telegram 봇 만들기
 
-Telegram에서 [@BotFather](https://t.me/BotFather)에게 `/newbot`을 보내고 안내에 따라 봇을 만드세요. 설치 폴더의 `.env`를 열고 다음 값을 입력하세요.
+Telegram에서 [@BotFather](https://t.me/BotFather)를 이용해 봇을 생성하고 설치 폴더의 `.env`에 다음 항목을 설정합니다.
 
 | 항목 | 입력할 값 |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | BotFather가 발급한 봇 토큰 |
-| `TELEGRAM_ALLOWED_USER_IDS` | [본인 Telegram 계정의 숫자 ID](doc/operations.md#telegram-사용자-id-확인) |
-| `YIA_HOST_NAME` | `mac` 또는 `linux`처럼 봇에 표시할 기기 이름 |
-
-한 대에서 시작할 때는 `YIA_MODE=standalone`을 유지하세요. 일일 점검용 `YIA_GITHUB_REPOSITORY`는 비워 두어도 업데이트할 수 있습니다. 토큰과 `.env`는 공유하지 마세요.
+| `TELEGRAM_BOT_TOKEN` | 발급된 봇 토큰. |
+| `TELEGRAM_ALLOWED_USER_IDS` | [본인 Telegram 계정 숫자 ID](doc/operations.md#telegram-사용자-id-확인) |
+| `YIA_HOST_NAME` | 봇에 표시할 서버 이름 |
+| `YIA_WORKSPACE_DIR` | 코드 작업용 상위 폴더. 미입력 시 `runtime/workspace`를 사용. |
 
 ## 3. 구독 계정으로 로그인
 
-`config/providers.toml`에서 사용할 백엔드를 선택하세요. 기본값은 둘 다 활성화입니다. **Codex만 쓰면 `[providers.claude]` 아래의 `enabled`를 `false`로 변경**하세요. Claude만 쓸 때는 [라우팅 설정](doc/operations.md#구독-로그인)도 바꾸세요.
+`config/providers.toml`에서 사용할 서비스를 설정 후 해당 계정으로 로그인합니다.  
+기본 설정은 두 서비스 모두 활성화 되어있으며 Codex가 기본 값으로 설정되어 있습니다.
 
-| 사용할 계정 | 로그인 명령 |
-|---|---|
-| Codex | `./login.sh codex` |
-| 브라우저가 없는 서버의 Codex | `./login.sh codex --device-auth` |
-| Claude | `./login.sh claude` |
+| 사용할 서비스 | 설정 | 로그인 명령 |
+|---|---|---|
+| Codex만 | `[providers.claude]`의 `enabled = false` | `./login.sh codex` |
+| Claude만 | `[providers.codex]`의 `enabled = false`, `[routing]`의 `default`, `chat`, `scheduled`를 모두 `"claude"`로 변경 | `./login.sh claude` |
+| 둘 다 | 기본값 유지 | 위 두 명령을 각각 실행 |
 
-## 4. 실행하고 첫 답변 확인하기
+`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY` 등 [차단 대상 환경변수](doc/security.md#계정과-데이터)가 있으면 시작할 수 없습니다.
+
+## 4. 실행 후 첫 답변 확인
 
 ```bash
 ./start.sh
 ./status.sh
 ```
 
-`running pid=…` 또는 systemd의 `active (running)`을 확인하세요. 직접 만든 봇과의 개인 채팅에 `/start`, `/status`를 차례로 보내고 “안녕, 한 문장으로 자기소개해 줘.”라고 요청해 보세요.
+`running pid=…` 또는 `active (running)`이 표시되면 **봇 채팅**에 `/start`, `/status`를 입력합니다.  
+서버와 작업 경로를 확인한 뒤 자유롭게 요청합니다.
 
-봇 종료는 `./stop.sh`, 로그인 시 자동 시작 등록은 `./install.sh --service`를 사용하세요. [API 키 환경변수](doc/security.md#계정과-데이터)가 있으면 시작이 차단됩니다. 첫 실행과 일일 점검 때는 구독 사용량이 소모됩니다.
+- `/help`로 명령어 전체를 보고 `/model`로 모델을 고릅니다. 두 서비스간 전환은 `/use claude`, `/use codex` 명령어를 이용합니다.
+- `/new`로 새 대화를 시작하고 `/undo`로 이전 대화를 복구합니다. `/clean`은 30일 이상 된 [YIA 보관 기록](doc/commands.md#보관-기록-정리)을 확인 후 삭제합니다.
+- 수정 요청마다 **폴더 내 작업**, **일반 CLI**, **거부** 중 하나를 선택합니다. `/stop`은 현재 작업을 중단하고 `/panic`은 연결된 서버에 중단을 요청해 재시작 전까지 코드 작업을 잠급니다.
+- 봇을 종료하려면 터미널에서 `./stop.sh`를 실행합니다. 로그인 시 자동 시작하려면 봇을 먼저 종료한 뒤 `./install.sh --service`, `./start.sh`를 순서대로 실행합니다. [실행과 종료](doc/operations.md#실행과-종료)
 
 ## 업데이트
 
-설치 폴더에서 실행하세요. `--check`는 새 버전만 확인합니다.
+`./update.sh --check`로 신규 릴리즈 버전을 확인할 수 있습니다.  
+[데이터 백업](doc/operations.md#점검과-백업) 후 `./update.sh`를 실행해 자동 업데이트합니다.  
+[업데이트와 복구](doc/operations.md#관측과-업데이트) · [소스 설치본 업데이트](doc/operations.md#소스-설치본-업데이트)
 
-```bash
-./update.sh --check
-./update.sh
-```
+## 라이선스
 
-최신 정식 릴리스의 SHA-256을 확인하고 새 버전을 별도 폴더에 설치합니다. 기존 `.env` 값, `config/`, `data/`와 작업 폴더를 유지하며, 실행 중이던 봇만 재시작합니다. [백업과 복구 방법](doc/operations.md#관측과-업데이트)을 먼저 확인하세요.
-
-[Telegram 명령어](doc/commands.md) · [여러 기기 연결](doc/cluster.md) · [설치와 운영](doc/operations.md) · [소스 설치와 릴리스 발행](doc/release.md) · [전체 문서](doc/README.md)
+[MIT License](LICENSE) · Copyright (c) 2026 movingwoo

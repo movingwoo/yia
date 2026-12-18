@@ -8,6 +8,7 @@ tar -xzf "$1" -C "$tmp"
 (
     cd "$tmp/yia"
     ./install.sh
+    cmp LICENSE current/LICENSE
     test -f .env
     test -f config/persona.md
     test -f config/projects.toml
@@ -22,6 +23,7 @@ tar -xzf "$1" -C "$tmp"
     .venv/bin/python -I -c '
 import importlib.metadata, importlib.resources, json, pathlib
 assert "v" + importlib.metadata.version("yia") == json.loads(pathlib.Path("current/release.json").read_text())["tag"]
+assert importlib.metadata.metadata("yia")["License-Expression"] == "MIT"
 assert importlib.resources.files("yia.storage").joinpath("001.sql").is_file()
 '
     .venv/bin/yia sync-env --check

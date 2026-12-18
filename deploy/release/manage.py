@@ -19,7 +19,7 @@ import httpx
 
 REPO = "movingwoo/yia"
 CURRENT = Path("current")
-LINKS = (".venv", ".env.example", "scripts", "deploy", "README.md", "doc")
+LINKS = (".venv", ".env.example", "scripts", "deploy", "LICENSE", "README.md", "doc")
 ENTRYPOINTS = ("install.sh", "update.sh", "login.sh", "start.sh", "stop.sh", "status.sh")
 AGENT = "com.movingwoo.yia"
 MAX_ARCHIVE = 32 * 1024 * 1024

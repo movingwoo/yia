@@ -65,6 +65,7 @@ def test_archive_is_reproducible_and_contains_only_distribution_files(tmp_path, 
             if member.name.endswith(".sh"):
                 assert member.mode == 0o755
         assert set(tar.getnames()) >= {f"yia/{name}" for name in manage.ENTRYPOINTS}
+        assert tar.extractfile(base + "LICENSE").read() == (ROOT / "LICENSE").read_bytes()
         assert base + "src/yia/storage/001.sql" in tar.getnames()
         assert base + "config/persona.example.md" in tar.getnames()
         assert base + "config/persona.md" not in tar.getnames()
@@ -78,6 +79,31 @@ def test_archive_is_reproducible_and_contains_only_distribution_files(tmp_path, 
             tar.extractall(tmp_path, filter="data")
             got = subprocess.run([tmp_path / "yia/install.sh"], capture_output=True)
             assert got.returncode == 2 and not (tmp_path / "yia/current").exists()
+
+
+@pytest.mark.parametrize("cached_uv", [False, True])
+def test_macos_install_rejects_intel_before_bootstrap(tmp_path, cached_uv):
+    with tarfile.open(build.build(ROOT, tmp_path, "macos")) as archive:
+        archive.extractall(tmp_path, filter="data")
+    root = tmp_path / "yia"
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    uname = tools / "uname"
+    uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n')
+    uname.chmod(0o755)
+    if cached_uv:
+        (root / ".tools").mkdir()
+    for tool in (tools / "curl", (root / ".tools" if cached_uv else tools) / "uv"):
+        tool.write_text("#!/bin/sh\ntouch called\nexit 1\n")
+        tool.chmod(0o755)
+    result = subprocess.run(
+        [root / "install.sh"],
+        env={"PATH": f"{tools}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2 and "Intel Mac" in result.stderr
+    assert not (root / "called").exists() and not (root / "current").exists()
 
 
 @pytest.mark.parametrize(

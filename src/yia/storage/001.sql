@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   PRIMARY KEY (provider_id, channel, external_id)
 );
 
-CREATE TABLE IF NOT EXISTS archived_sessions (          -- 위 필드 + 아카이브 정보. 삭제 없음
+CREATE TABLE IF NOT EXISTS archived_sessions (          -- 위 필드 + 아카이브 정보. 자동 삭제 없음. /clean으로만 정리
   archive_id   INTEGER PRIMARY KEY,
   provider_id  TEXT NOT NULL, channel TEXT NOT NULL, external_id TEXT NOT NULL,
   identity_id  TEXT NOT NULL, thread_id TEXT NOT NULL,

@@ -6,11 +6,16 @@ from pathlib import Path
 from yia.core.models import Refused, Route, StoredSession, timestamp
 
 KEY = "provider_id=? AND channel=? AND external_id=?"
+ARCHIVE_SCOPE = f"{KEY} AND identity_id=? AND lane=? AND cwd=?"
 FIELDS = "provider_id, channel, external_id, identity_id, thread_id, lane, cwd, persona_hash, created_at, updated_at"
 
 
 def key(route: Route) -> tuple[str, str, str]:
     return route.provider, route.key.channel, route.key.external_id
+
+
+def archive_scope(route: Route, identity: str):
+    return (*key(route), identity, route.profile.lane, str(route.profile.cwd))
 
 
 class SQLite:
@@ -82,13 +87,30 @@ class SQLite:
         with self.db:
             return self._archive(KEY, key(route), "reset")
 
+    def archive_counts(self, route: Route, identity: str, cutoff: str):
+        row = self.db.execute(
+            f"""SELECT COUNT(*), COUNT(CASE WHEN archived_at <= ? THEN 1 END)
+            FROM archived_sessions WHERE {ARCHIVE_SCOPE}""",
+            (cutoff, *archive_scope(route, identity)),
+        ).fetchone()
+        return row[0], row[1]
+
+    def clean_archives(self, route: Route, identity: str, cutoff: str, expected: int):
+        with self.db:
+            deleted = self.db.execute(
+                f"DELETE FROM archived_sessions WHERE {ARCHIVE_SCOPE} AND archived_at <= ?",
+                (*archive_scope(route, identity), cutoff),
+            ).rowcount
+            if deleted != expected:
+                raise Refused("보관 기록이 바뀌어 삭제하지 않았어요. /clean 으로 다시 확인하세요.")
+
     def undo(self, route: Route, identity: str):
         with self.db:
             row = self.db.execute(
                 f"""SELECT archive_id,{FIELDS} FROM archived_sessions
-                WHERE {KEY} AND identity_id=? AND lane=? AND cwd=? AND restored_at IS NULL
+                WHERE {ARCHIVE_SCOPE} AND restored_at IS NULL
                 ORDER BY archive_id DESC LIMIT 1""",
-                (*key(route), identity, route.profile.lane, str(route.profile.cwd)),
+                archive_scope(route, identity),
             ).fetchone()
             if not row:
                 return False

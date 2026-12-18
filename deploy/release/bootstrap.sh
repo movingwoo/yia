@@ -8,23 +8,24 @@ case "$*" in
     *) echo "사용법 · ./install.sh [--service]" >&2; exit 2 ;;
 esac
 
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        target=aarch64-apple-darwin
+        expected=fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21 ;;
+    Darwin-x86_64)
+        echo "Intel Mac은 지원하지 않습니다. Apple Silicon에서는 Rosetta를 끄고 다시 실행하세요." >&2
+        exit 2 ;;
+    Linux-aarch64)
+        target=aarch64-unknown-linux-gnu
+        expected=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767 ;;
+    Linux-x86_64)
+        target=x86_64-unknown-linux-gnu
+        expected=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab ;;
+    *) echo "지원하지 않는 CPU 또는 운영체제입니다." >&2; exit 2 ;;
+esac
+
 # Use an existing uv when available. Otherwise install a verified copy only for YIA.
 get_uv() {
-    case "$(uname -s)-$(uname -m)" in
-        Darwin-arm64)
-            target=aarch64-apple-darwin
-            expected=fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21 ;;
-        Darwin-x86_64)
-            target=x86_64-apple-darwin
-            expected=75e3ab5a3697d6dcc63c1a164d22e1737b7f3d14f81ee0a139eae6727f95def5 ;;
-        Linux-aarch64)
-            target=aarch64-unknown-linux-gnu
-            expected=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767 ;;
-        Linux-x86_64)
-            target=x86_64-unknown-linux-gnu
-            expected=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab ;;
-        *) echo "지원하지 않는 CPU 또는 운영체제입니다." >&2; exit 2 ;;
-    esac
     mkdir -p .tools
     temp=$(mktemp -d .tools/uv.XXXXXXXX)
     trap 'rm -rf "$temp"' EXIT

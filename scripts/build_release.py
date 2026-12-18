@@ -46,6 +46,7 @@ def payload(root, platform):
         "uv.lock",
         ".python-version",
         ".env.example",
+        "LICENSE",
         "README.md",
         "scripts/service.sh",
         "deploy/load-env.sh",

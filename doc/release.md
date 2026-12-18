@@ -1,6 +1,6 @@
 # 소스 설치와 릴리스 발행
 
-일반 설치는 [Linux·macOS 배포판 안내](../README.md)를 따르세요. 아래 명령은 개발용 Git 저장소 루트에서 실행합니다.
+지원 환경은 Linux(glibc, x86_64 또는 ARM64)와 macOS(Apple Silicon, arm64)입니다. 일반 사용자는 [배포판 안내](../README.md)와 [설치 준비 사항](operations.md#공통-준비)을 확인하세요. 첫 릴리스가 공개되기 전에는 아래 소스 설치 방법을 사용합니다.
 
 ## 소스 설치
 
@@ -21,7 +21,7 @@ cp -n config/projects.example.toml config/projects.toml
 
 ## 배포판 구성
 
-`scripts/build_release.py`는 지정한 소스와 SQL, 설정 예시, 문서, 플랫폼별 스크립트만 압축합니다. 개발자의 `.env`, 사용자 설정, 인증서, DB와 가상환경은 포함하지 않습니다. 두 파일 모두 `yia/` 폴더로 풀립니다. 서로 다른 빈 폴더에서 검증하세요.
+`scripts/build_release.py`는 지정한 소스와 SQL, 설정 예시, 문서, [MIT 라이선스](../LICENSE), 플랫폼별 스크립트만 압축합니다. 개발자의 `.env`, 사용자 설정, 인증서, DB와 가상환경은 포함하지 않습니다. 두 파일 모두 `yia/` 폴더로 풀립니다. 서로 다른 빈 폴더에서 검증하세요.
 
 - 최상위 `install.sh`가 설치된 uv를 찾고, 없으면 [고정한 uv 릴리스](https://github.com/astral-sh/uv/releases/tag/0.13.15)의 운영체제·CPU별 파일을 다운로드합니다. SHA-256을 확인한 후 `.tools/uv`에 설치합니다.
 - `app/vX.Y.Z/`에 고정한 의존성과 가상환경을 준비합니다. `current` 링크가 실제 실행할 버전을 가리킵니다. 설치 후 입력하는 명령과 서비스 경로는 버전이 바뀌어도 유지됩니다.
@@ -31,6 +31,8 @@ cp -n config/projects.example.toml config/projects.toml
 
 `pyproject.toml`의 `project.version`을 정식 버전 `X.Y.Z`로 지정하고 `uv lock`으로 프로젝트 버전을 맞춥니다. 변경 사항과 `uv.lock`을 함께 검토하고 [로컬 검증](acceptance.md#로컬-검증)을 실행하세요.
 
+공개 전 `git status --short`로 커밋할 파일을 확인하세요. `git ls-files --cached --ignored --exclude-standard`에 파일이 표시되면 이미 추적 중인 파일이 현재 제외 규칙과 겹친다는 뜻입니다. `.gitignore`는 이전 커밋에 들어간 파일을 지우지 않으므로 공개할 이력도 확인하세요. 배포판은 별도로 `scripts/build_release.py`에서 지정한 파일만 포함합니다.
+
 ```bash
 uv run --frozen python scripts/build_release.py
 # 아래 예시의 버전을 실제 버전으로 바꾸고 현재 OS에 맞는 한 줄을 실행합니다.
@@ -38,15 +40,15 @@ scripts/smoke_release.sh dist/yia-v0.1.0-linux.tar.gz
 scripts/smoke_release.sh dist/yia-v0.1.0-macos.tar.gz
 ```
 
-이 검증은 임시 폴더에서 설치, 설정 생성, 번들 CLI, SQL 파일, 정지 상태를 확인합니다. Telegram 연결, 구독 요청, 자동 시작 서비스 등록은 수행하지 않습니다.
+이 검증은 임시 폴더에서 설치, 설정 생성, 라이선스 파일과 패키지 메타데이터, 번들 CLI, SQL 파일, 정지 상태를 확인합니다. Telegram 연결, 구독 요청, 자동 시작 서비스 등록은 수행하지 않습니다.
 
 ## 태그로 발행
 
-PR을 병합하면 CI만 실행됩니다. 릴리스를 발행할 때는 원격 `main`에 포함된 커밋을 선택하세요. 다음 명령으로 새 버전 태그를 푸시하면 발행 절차가 시작됩니다.
+PR 병합 시 CI가 실행됩니다. 아래 예시는 원격 `main`의 최신 커밋에 태그를 붙입니다. 먼저 `git fetch origin main`과 `git log -1 --oneline origin/main`으로 발행할 커밋을 확인하세요. 태그를 푸시하면 발행 절차가 시작됩니다.
 
 ```bash
 tag=v0.1.0
-git tag -a "$tag" -m "YIA $tag"
+git tag -a "$tag" -m "YIA $tag" origin/main
 git push origin "$tag"
 ```
 
