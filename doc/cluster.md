@@ -76,7 +76,21 @@ YIA_HUB_PORT=9743
 
 ## 워커 등록
 
-1. 새 워커에 [배포판을 설치](../README.md#1-설치와-설정-파일-준비)하고 `.env`에 `YIA_MODE=worker`, 등록할 `YIA_HOST_NAME`과 빈 `TELEGRAM_BOT_TOKEN=`을 지정합니다. 이어서 [사용할 모델에 로그인](operations.md#구독-로그인)합니다. 기본 백엔드는 Codex입니다. 기존 Mac에서는 로컬 DB와 모델 설정을 유지하세요.
+1. 새 워커에 [배포판을 설치](../README.md#1-설치와-설정-파일-준비)하고 아래처럼 `.env`를 설정합니다. 워커 이름은 기기에 맞게 바꾸고 봇 토큰은 비워 두세요. 허브 주소·포트와 Telegram 접근 설정을 비워 두면 워커는 등록 시 받은 값을 사용합니다. 이어서 [사용할 모델에 로그인](operations.md#구독-로그인)합니다.
+
+   ```dotenv
+   YIA_MODE=worker
+   YIA_HOST_NAME=mac
+   TELEGRAM_BOT_TOKEN=
+   TELEGRAM_ALLOWED_USER_IDS=
+   YIA_HUB_ADDRESS=
+   YIA_HUB_PORT=
+   YIA_GROUP_ID=
+   YIA_GENERAL_TOPIC_ID=
+   YIA_NOTIFY_TARGET=
+   ```
+
+   기존 설치본의 `.env`에 남은 `YIA_HUB_PORT=9743`, `YIA_GROUP_ID=0`, `YIA_GENERAL_TOPIC_ID=0`도 직접 지정한 값으로 취급합니다. 허브 설정을 따르려면 해당 값을 비우세요. 이미 허브 승인 후 로컬 설정 불일치로 실패했다면 소유자 DM에서 `/unpair mac`으로 해당 워커를 해제한 뒤 새 코드로 다시 등록하세요.
 2. 허브 봇의 소유자 DM에서 `/pair mac` 또는 `/pair linux2`를 보냅니다. `/pair`만 보내면 워커의 `YIA_HOST_NAME` 또는 컴퓨터 이름을 사용합니다. 이름은 소문자로 시작하며 소문자·숫자·밑줄·하이픈으로 최대 32자입니다.
 3. 워커에서 아래 명령을 실행하고 **코드 입력란에만** 등록 코드를 붙여 넣습니다. 터미널에서 입력한 코드는 표시되지 않습니다.
 
@@ -92,7 +106,7 @@ YIA_HUB_PORT=9743
 
 - 새 워커는 별도 `.env` 없이 시작할 수 있습니다. `data/tls/worker.json`에 서버명, 허브 주소·포트와 Telegram 접근 설정을 저장합니다. 봇 토큰과 등록 코드는 저장하지 않습니다. 사용 중인 로컬 설정이 있으면 해당 환경변수가 우선합니다.
 - 기존 Mac의 `YIA_WORKSPACE_DIR` 등 로컬 설정을 유지하려면 `.env`에서 `YIA_MODE=worker`, `YIA_HOST_NAME=mac`, `TELEGRAM_BOT_TOKEN=`을 지정하고 위 등록 명령을 실행합니다. 허브 주소나 포트를 직접 입력했다면 등록 코드의 주소·포트에 우선합니다.
-- 허용 사용자 ID, 그룹, General 토픽, 알림 대상은 양쪽의 적용값이 같아야 합니다. 허브의 정책을 변경했다면 워커의 설정도 맞추거나 다시 등록하세요.
+- 허용 사용자 ID, 그룹, General 토픽, 알림 대상은 양쪽의 적용값이 같아야 합니다. 빈 값은 `data/tls/worker.json`에 저장된 등록 당시 설정을 사용합니다. 허브의 정책을 변경했다면 워커의 설정도 맞추거나 다시 등록하세요.
 - 수동 재기동은 `./stop.sh` 후 `./start.sh`를 사용합니다. [systemd 또는 launchd](operations.md)로 전환할 때 수동 프로세스를 먼저 멈추세요.
 - 허브와 워커는 12시간마다 인증서를 확인하고 유효기간이 30일 이하이면 기존 개인 키로 365일짜리 인증서를 새로 발급합니다. 상대방의 공개 키가 같은 경우에만 갱신을 수락합니다. 만료 기간에 전원이 꺼져 있어도 재접속할 때 갱신할 수 있습니다. 키 교체나 분실 시에는 다시 등록하세요.
 

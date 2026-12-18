@@ -14,6 +14,7 @@ from yia.workspace import proposal
 from .work import WorkEvents, mask
 
 log = logging.getLogger(__name__)
+CLEAN_CHOICES = {"cancel": "취소", "clean": "보관 기록 삭제"}
 
 
 def plain(text):
@@ -74,7 +75,7 @@ class HostCommands:
         if route.profile.browse:
             answer = await self.service.turn(route, text)
             if not answer.work:
-                await self.deliver(route.key, mask(answer.text, assignments=False))
+                await self.deliver(route.key, mask(answer.text, assignments=None))
                 return
             route = self.router.workspace_work(route, answer.work.folder)
             text = f"{text}\n\n대화에서 정리한 작업 범위\n{answer.work.task}"
@@ -151,6 +152,16 @@ class HostCommands:
                     await self.deliver(key, reply)
                 elif command == "usage":
                     await self.deliver(key, usage_report(self.router.store, self.settings.timezone))
+                elif command == "clean":
+
+                    async def confirm(prompt):
+                        notice = (
+                            f"[{self.settings.host}] {route.provider} · 현재 채팅의 보관 기록\n"
+                            f"{mask(str(route.profile.cwd))}\n\n{prompt}"
+                        )
+                        return await self.choose(key, user, notice, CLEAN_CHOICES) == "clean"
+
+                    await self.send(key, await self.service.clean(route, args, confirm))
                 elif command == "use":
                     await self.send(key, self.router.switch(key, args))
                 elif command == "model":

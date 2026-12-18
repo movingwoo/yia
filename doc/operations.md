@@ -10,7 +10,7 @@
 | `TELEGRAM_ALLOWED_USER_IDS` | 쉼표로 구분한 [Telegram 사용자 숫자 ID](#telegram-사용자-id-확인). 이 앱은 하나의 소유자를 가정합니다. |
 | `YIA_MODE` | `standalone`(기본), `auto`(자동 승계), `hub`, `worker` 중 하나 |
 | `YIA_HOST_NAME`, `YIA_IDENTITY` | 고유한 서버명과 기억 소유자 이름. 서버명은 영문 소문자로 시작하는 1~32자의 소문자·숫자·밑줄·하이픈 조합입니다. |
-| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 자동 승계는 로컬 IPv4와 UDP·TCP 포트(기본 `0.0.0.0`, `9743`). 고정 허브의 수신 주소와 워커의 접속 주소는 기본 `127.0.0.1`, TCP `9743`입니다. |
+| `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 자동 승계의 기본 수신 주소는 `0.0.0.0`(UDP·TCP `9743`), 고정 허브는 `127.0.0.1`(TCP `9743`)입니다. 고정 워커는 비워 두면 등록 코드의 주소와 포트를 사용합니다. |
 | `YIA_PEERS` | 자동 승계 전용. 비우면 같은 LAN에서 자동 발견합니다. 직접 연결 시 다른 모든 기기의 `IPv4[:포트]`를 쉼표로 구분합니다. |
 | `YIA_WAKE_MACS` | 선택 사항. 깨우기 신호를 보내는 서버에서 ARP 조회가 제한될 때 상대의 유선 MAC을 지정합니다. [워커 깨우기](cluster.md#워커-깨우기)를 확인하세요. |
 | `YIA_HUB_PUBLIC_ADDRESS` | 고정 허브 전용. 등록 코드에 넣을 허브 IP 또는 DNS 이름. 생략하면 수신 주소를 사용합니다. `0.0.0.0`이나 `::`에서 수신할 때는 필수입니다. |
@@ -21,9 +21,9 @@
 | `YIA_YOLO` | 기본 `false`. `true`면 DM에서 폴더 내 작업을 선택한 뒤 도구별 승인을 생략합니다. 일반 CLI는 매번 별도 선택이 필요합니다. [작업 승인과 위험](security.md#작업-승인)을 확인하세요. |
 | `YIA_WEB_SEARCH` | live, cached, indexed, disabled. Claude는 활성과 비활성만 구분합니다. |
 | `YIA_APPROVAL_TIMEOUT_SECONDS`, `YIA_COMPACT_THRESHOLD` | 승인 만료 600초, 자동 압축 임계치 0.75 |
-| `YIA_TIMEZONE`, `YIA_JOB_GRACE_MINUTES` | 기본 Asia/Seoul, 보충 실행 유예 30분 |
-| `YIA_GROUP_ID`, `YIA_GENERAL_TOPIC_ID` | 개인 슈퍼그룹의 음수 ID, General을 사용하면 허브와 워커에 모두 1. 미사용 시 0 |
-| `YIA_NOTIFY_TARGET` | 알림을 받는 사용자 ID 또는 `그룹ID:토픽ID`. 비우면 허용된 가장 작은 사용자 ID로 DM |
+| `YIA_TIMEZONE`, `YIA_JOB_GRACE_MINUTES` | 기본 Asia/Seoul, 보충 실행 유예 30분. 0이면 예약 시각이 속한 분에만 실행 |
+| `YIA_GROUP_ID`, `YIA_GENERAL_TOPIC_ID` | 개인 슈퍼그룹의 음수 ID, General을 사용하면 1. 미사용 시 0. 고정 워커는 비워 두면 등록 당시 허브 설정 사용 |
+| `YIA_NOTIFY_TARGET` | 알림을 받는 사용자 ID 또는 `그룹ID:토픽ID`. 비우면 고정 워커는 등록 당시 허브 설정을 사용하고, 다른 모드에서는 허용된 가장 작은 사용자 ID로 DM을 보냅니다. |
 | `YIA_VERSION_DIR` | 기존 `linux`와 `mac` 두 호스트의 버전 파일 공유 경로. 허브·워커 구성에서는 비워 두세요. |
 | `YIA_GITHUB_REPOSITORY`, `YIA_GITHUB_TOKEN` | `owner/repo` 및 필요 시 Actions·Contents·Issues 읽기 전용 토큰. 저장소를 비우면 GitHub 점검이 꺼집니다. |
 | `DISABLE_AUTOUPDATER` | 1. 두 CLI 모두 SDK와 함께 고정한 번들을 사용합니다. |
@@ -143,7 +143,7 @@ DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인�
 ### Telegram 연결
 
 1. DM에서 `/hosts`로 접속 상태를 확인하고 `/host mac`처럼 서버를 선택한 다음 `/status`로 확인합니다. 같은 토큰으로 여러 프로세스가 Telegram을 폴링하지 않도록 합니다.
-2. 그룹에서 토픽별 서버 선택이나 프로젝트 연결을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다.
+2. 그룹에서 토픽별 서버 선택이나 프로젝트 연결을 사용하려면 개인 슈퍼그룹에서 토픽을 활성화합니다. 일반 메시지를 받도록 BotFather의 privacy mode를 조정합니다. 자동 승계는 `YIA_GROUP_ID`와 `YIA_GENERAL_TOPIC_ID`를 모든 서버에 동일하게 설정합니다. 고정 워커는 두 값을 비워 두면 [등록 시 허브 설정을 받습니다](cluster.md#워커-등록).
 3. 작업할 토픽에서 `/host@봇이름 mac`처럼 서버를 선택합니다. 알림 전용 토픽은 제외합니다. 프로젝트 연결은 서버가 각각 보관하므로 서버 전환 후 `/status@봇이름`을 확인하세요.
 4. 테스트 가능한 별도 Git 저장소를 `config/projects.toml`에 절대 경로로 등록하고 재시작합니다. 토픽에서 `/bind@봇이름 프로젝트명`을 보냅니다. 처음에는 실서비스 키가 없는 폐기 가능한 저장소를 사용합니다.
 5. 예약은 한 호스트에만 등록합니다. 알림 대상은 등록 당시 값입니다. 변경한 경우 기존 예약의 대상을 확인하고 필요한 예약을 다시 만드세요.

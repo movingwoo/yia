@@ -5,7 +5,9 @@ import logging
 import os
 import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 
 from . import metrics
 from .models import (
@@ -22,6 +24,11 @@ from .models import (
 from .ports import BrainBackend, Conversations, TurnEvents
 
 log = logging.getLogger(__name__)
+DEFAULT_CLEAN_DAYS = 30
+
+
+def archive_cutoff(days: int = DEFAULT_CLEAN_DAYS) -> str:
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
 
 def model_key(route):
@@ -322,6 +329,35 @@ class ConversationService:
                 if self.on_metric:
                     self.on_metric(metric)
 
+    async def clean(
+        self, route: Route, args: str, confirm: Callable[[str], Awaitable[bool]]
+    ) -> str:
+        try:
+            if args and not (args.isascii() and args.isdecimal()):
+                raise ValueError
+            days = int(args) if args else DEFAULT_CLEAN_DAYS
+            if days < 1:
+                raise ValueError
+            cutoff = archive_cutoff(days)
+        except (ValueError, OverflowError):
+            raise Refused(
+                "사용법 /clean 또는 /clean 7 · 일수는 1 이상의 정수로 입력하세요."
+            ) from None
+        async with self.locks[route.key]:
+            # Keep the cutoff fixed while waiting. Do not hold a SQLite transaction open.
+            _, count = self.store.archive_counts(route, self.identity, cutoff)
+            if not count:
+                return f"보관한 지 {days}일 이상 된 기록이 없어요."
+            prompt = (
+                f"보관한 지 {days}일 이상 된 기록 {count}건을 YIA에서 삭제할까요?\n"
+                "삭제한 기록은 /undo로 복구할 수 없어요.\n"
+                "현재 대화, 저장한 기억, Telegram 메시지와 CLI 대화 파일은 유지해요."
+            )
+            if not await confirm(prompt):
+                return "보관 기록 삭제를 취소했어요."
+            self.store.clean_archives(route, self.identity, cutoff, count)
+            return f"YIA 보관 기록 {count}건을 삭제했어요."
+
     async def command(self, route: Route, command: str, args: str = "") -> str:
         if command == "stop":
             return "중단했어요." if await self.stop(route.key) else "진행 중인 작업이 없어요."
@@ -364,9 +400,11 @@ class ConversationService:
                 if not provider or not provider.capabilities.context_usage:
                     usage = "지원 안 함"
                 model = await self._model_summary(route, tid)
+                total, old = self.store.archive_counts(route, self.identity, archive_cutoff())
                 return (
                     f"{route.profile.lane} / {route.provider}\n{model}"
                     f"\n스레드 {tid or '없음'}\n컨텍스트 {usage}"
+                    f"\n보관 기록 {total}건 · {DEFAULT_CLEAN_DAYS}일 이상 {old}건 (/clean)"
                 )
             if command == "compact":
                 if not session:

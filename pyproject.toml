@@ -1,15 +1,17 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "yia"
 version = "0.1.0"
 description = "Personal Telegram assistant with local Codex and Claude sessions"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
   "croniter==8.0.0",
-    "cryptography==51.0.1",
+  "cryptography==51.0.1",
   "httpx==0.28.1",
   "claude-agent-sdk==0.2.194",
   "mcp==2.3.0",

@@ -8,7 +8,8 @@ import ssl
 from collections import Counter
 from dataclasses import dataclass
 
-from yia.adapters.work import WORK_MODES
+from yia.adapters.host import CLEAN_CHOICES
+from yia.adapters.work import WORK_MODES, approval_choices
 from yia.core.models import SessionKey
 from yia.core.router import coordinates
 
@@ -20,8 +21,6 @@ log = logging.getLogger(__name__)
 WAKE_TIMEOUT = 90
 OPTIONS = {
     **WORK_MODES,
-    "allow": "허용",
-    "session": "이 세션 동안 허용",
     "codex": "codex로 재시도",
     "claude": "claude로 재시도",
 }
@@ -89,11 +88,16 @@ class Remote:
         elif op == "choose":
             if not options or not isinstance(options, list) or len(options) > 3:
                 raise ValueError
-            choices = {k: OPTIONS[k] for k in options}
+            dm = key.external_id == str(delivery.user)
+            if delivery.command == "clean":
+                if options != list(CLEAN_CHOICES):
+                    raise ValueError
+                choices = CLEAN_CHOICES
+            else:
+                labels = OPTIONS | approval_choices(dm)
+                choices = {k: labels[k] for k in options}
             if {"cli", "scoped"}.intersection(choices) and (
-                key.external_id != str(delivery.user)
-                or delivery.command not in {"", "work"}
-                or choices != WORK_MODES
+                not dm or delivery.command not in {"", "work"} or choices != WORK_MODES
             ):
                 raise ValueError
             if self.ui.service.paused and {"allow", "cli", "scoped"}.intersection(choices):

@@ -14,7 +14,7 @@ from yia.backends.factory import BackendRegistry
 from yia.cluster import tls, wake
 from yia.cluster.hub import Hosts
 from yia.cluster.worker import Worker
-from yia.core.models import ToolActivity
+from yia.core.models import ApprovalRequest, ToolActivity
 from yia.core.router import Router
 from yia.core.service import ConversationService
 from yia.settings import Project, Settings
@@ -272,6 +272,38 @@ async def test_remote_stop_and_panic(cluster):
     assert a.mac.worker.service.paused
 
 
+async def test_clean_on_worker_requires_same_user_and_topic(cluster):
+    a = cluster
+    await dm(a, "local")
+    await dm(a, "/new")
+    await topic(a, "/host@yia_bot mac")
+    await topic(a, "remote")
+    await topic(a, "/new@yia_bot")
+    for store in (a.store, a.mac.store):
+        with store.db:
+            store.db.execute("UPDATE archived_sessions SET archived_at='2020-01-01T00:00:00+00:00'")
+    task = asyncio.create_task(topic(a, "/clean@yia_bot 7"))
+    await eventually(lambda: a.ui.buttons.pending)
+    token = next(iter(a.ui.buttons.pending))
+    notice = a.bot.send_message.await_args.kwargs
+    assert notice["text"].startswith("[mac] codex") and "7일 이상" in notice["text"]
+    assert [b.text for b in notice["reply_markup"].inline_keyboard[0]] == ["취소", "보관 기록 삭제"]
+
+    async def click(user, number):
+        event = message("button", user, -123, number)
+        event.callback_query = NS(message=event.message, data=token + ":clean", answer=AsyncMock())
+        await a.ui.dispatch(event)
+        return event.callback_query.answer.await_args.args
+
+    assert await click(101, 5) and await click(100, 6)
+    assert not task.done() and a.mac.store.db.execute("SELECT 1 FROM archived_sessions").fetchone()
+    assert not await click(100, 5)
+    await task
+    assert await click(100, 5)
+    assert not a.mac.store.db.execute("SELECT 1 FROM archived_sessions").fetchone()
+    assert a.store.db.execute("SELECT 1 FROM archived_sessions").fetchone()
+
+
 async def test_dm_workspace_uses_selected_workers_path_and_approval_mode(cluster):
     a = cluster
     for node in a.nodes.values():
@@ -303,6 +335,32 @@ async def test_dm_workspace_uses_selected_workers_path_and_approval_mode(cluster
     await dm(a, "/stop")
     await task
     assert not a.mac.fake.history and not a.ui.buttons.pending and not a.fake.history
+
+
+async def test_remote_dm_tool_grant_expires_after_one_work_turn(cluster):
+    a = cluster
+    await dm(a, "/host mac")
+    root = a.mac.root / "notes"
+    root.mkdir()
+    a.ui.choose = AsyncMock(side_effect=["scoped", "session", "scoped", "deny"])
+    original = a.mac.fake.run_turn
+    decisions = []
+
+    async def check(*args, **kwargs):
+        events = kwargs["events"]
+        request = ApprovalRequest("Bash", "pytest", str(root))
+        decision = await events.request_approval(request)
+        decisions.append(decision)
+        if decision == "session":
+            decisions.append(await events.request_approval(request))
+        return await original(*args, **kwargs)
+
+    a.mac.fake.run_turn = check
+    await dm(a, "/work notes first")
+    assert not a.mac.worker.grants
+    assert a.ui.choose.await_args.args[3]["session"] == "이번 작업 동안 허용"
+    await dm(a, "/work notes second")
+    assert decisions == ["session", "allow", "deny"]
 
 
 async def test_remote_model_menu_updates_only_selected_host_and_expires_on_switch(cluster):

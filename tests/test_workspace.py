@@ -158,6 +158,44 @@ async def test_dm_explicit_work_guard_and_yolo(app, repo):
     assert len(app.fake.history) == 1
 
 
+@pytest.mark.parametrize(
+    "command,preview",
+    [
+        ("PYTHONPATH=src pytest -q", "PYTHONPATH=[redacted] pytest -q"),
+        ("sh -c 'PYTHONPATH=src pytest -q'", "sh -c 'PYTHONPATH=[redacted] pytest -q'"),
+        ('bash -lc "A=one; B=two run"', 'bash -lc "A=[redacted]; B=[redacted] run"'),
+        ("TOKEN=example&&pytest -q", "TOKEN=[redacted]&&pytest -q"),
+        ("TOKEN= pytest -q", "TOKEN=[redacted] pytest -q"),
+        ("export DEMO=value>notes; run", "export DEMO=[redacted]>notes; run"),
+        (
+            """env "DEMO=two words" 'OTHER=private' pytest -q""",
+            "env DEMO=[redacted] OTHER=[redacted] pytest -q",
+        ),
+        (
+            r"""env A='one two' B="x y" C=a\ b run""",
+            "env A=[redacted] B=[redacted] C=[redacted] run",
+        ),
+        (
+            "export A=one; B=two run && C=three check",
+            "export A=[redacted]; B=[redacted] run && C=[redacted] check",
+        ),
+    ],
+)
+async def test_dm_command_preview_hides_only_assignment_values(app, repo, command, preview):
+    route = replace(app.router.workspace_work(app.route, repo.name), provider="claude")
+    events = WorkEvents(app.ui, route, 100, command)
+    app.ui.choose = AsyncMock(side_effect=["scoped", "deny"])
+    assert await events.choose_work_mode() == "scoped"
+    mode = app.ui.choose.await_args.args[2]
+    assert preview in mode and command not in mode and "일반 CLI" in mode
+    opts = ClaudeBackend("base").options("pending-1", "work", route.profile, events)
+    result = await opts.can_use_tool("Bash", {"command": command}, None)
+    assert result.behavior == "deny"
+    assert app.bot.send_message.await_args.kwargs["text"] == f"▶ Bash · {preview}"
+    approval = app.ui.choose.await_args.args[2]
+    assert approval.count(preview) == 2 and command not in approval
+
+
 async def test_stop_and_changed_path_fail_closed(app, repo):
     app.fake.capabilities = replace(app.fake.capabilities, approvals=False)
     cmd = '/work "notes app" edit'

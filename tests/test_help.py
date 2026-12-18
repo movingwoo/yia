@@ -41,6 +41,7 @@ async def test_help_available_without_selected_server(app):
         "/model",
         "/new",
         "/undo",
+        "/clean",
         "/compact",
         "/remember",
         "/memory",
@@ -90,6 +91,7 @@ async def test_help_topics_examples_and_fallback(app):
     assert "/host " in (await ask(app, "/help host"))["text"]
     assert "/wake linux1" in (await ask(app, "/help wake"))["text"]
     assert "/remember " in (await ask(app, "/help memory"))["text"]
+    assert {"/clean", "/clean 7"} <= snippets(await ask(app, "/help clean"))
     models = (await ask(app, "/help model"))["text"]
     assert "/model sonnet" in models and "/model default" in models
     assert "/help" in (await ask(app, "/help unknown"))["text"]

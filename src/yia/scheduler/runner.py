@@ -64,6 +64,12 @@ class Runner:
 
     async def tick(self, now=None):
         now = (now or datetime.now(UTC)).astimezone(UTC)
+        # Zero disables catch-up. The minute timer normally wakes just after the boundary.
+        cutoff = (
+            now - timedelta(minutes=self.cfg.grace)
+            if self.cfg.grace
+            else now.replace(second=0, microsecond=0)
+        )
         tasks = []
         for job in self.store.due_jobs(now):
             try:
@@ -77,7 +83,7 @@ class Runner:
                 if run_id is None:
                     continue
                 if (
-                    now - due > timedelta(minutes=self.cfg.grace)
+                    due < cutoff
                     or job["job_id"] in self.active
                     or (
                         job["target"] != self.cfg.notify

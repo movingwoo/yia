@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -42,6 +43,22 @@ async def test_one_shot_zero_tokens_and_skip(app):
         app.settings.timezone,
         NOW.astimezone(app.settings.timezone) + timedelta(minutes=45),
     )
+
+
+@pytest.mark.parametrize("delay_ms", [5, 59999, 60000])
+async def test_zero_grace_runs_only_in_scheduled_minute(app, delay_ms):
+    app.settings = replace(app.settings, grace=0)
+    jobs, runner = runners(app)
+    jobs.command("remind", "09:01 once", NOW)
+    jobs.command("job", 'add daily "1 9 * * *" --reminder repeat', NOW)
+    now = NOW + timedelta(minutes=1, milliseconds=delay_ms)
+    tasks = await runner.tick(now)
+    await asyncio.gather(*tasks)
+    assert not await runner.tick(now)
+    outcomes = [row[0] for row in app.store.db.execute("SELECT outcome FROM job_runs")]
+    expected = "ok" if delay_ms < 60000 else "skipped"
+    assert outcomes == [expected, expected]
+    assert runner.send.await_count == (2 if delay_ms < 60000 else 0)
 
 
 async def test_cron_catchup_once_and_archive(app):
