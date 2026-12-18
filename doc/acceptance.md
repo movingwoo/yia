@@ -1,6 +1,20 @@
-# 수락 시나리오
+# 로컬 검증과 수락 시나리오
 
-로컬에서는 `uv run --frozen pytest -q`로 아래의 상태 변화 및 요청 계약을 검증합니다. 인터넷 연결·실제 자격 증명 없이 구독 계정 모델의 대화 품질, Telegram 서버의 응답, 재부팅 여부까지 판정할 수는 없습니다. 이 문서의 실환경 항목은 배포 시 운영자가 확인할 절차입니다.
+## 로컬 검증
+
+저장소 루트에서 Python 3.12와 uv를 사용합니다. 처음 설치할 때는 패키지를 내려받아야 합니다. 테스트에는 봇 토큰, 모델 호출, 구독 로그인이 필요 없습니다.
+
+```bash
+uv sync --locked --python 3.12
+uv run --frozen pytest -q
+uv run --frozen ruff check src scripts tests deploy/release
+uv run --frozen ruff format --check src scripts tests deploy/release
+uv run --frozen python -m yia.backends.probe
+```
+
+마지막 명령은 번들 Codex 샌드박스에서 임시 파일의 읽기와 쓰기 권한을 검사합니다. OS의 샌드박스 지원이 필요합니다. uv를 저장소 안의 `.tools`에 설치했다면 `uv` 대신 `.tools/bin/uv`를 사용하세요.
+
+로컬 테스트는 아래의 상태 변화와 요청 형식을 검증합니다. 모델의 대화 품질, Telegram 서버의 응답과 재부팅 후 자동 실행은 배포 환경에서 따로 확인하세요.
 
 ## P0
 

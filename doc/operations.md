@@ -2,12 +2,12 @@
 
 ## 공통 준비
 
-저장소 루트가 작업 디렉터리입니다. 단독 실행, [자동 승계](cluster.md#자동-승계)와 고정 허브는 [README](../README.md)의 설치와 예시 복사를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 고정 워커는 [서버 연결 절차](cluster.md#워커-등록)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
+릴리스의 `yia/` 설치 폴더에서 명령을 실행합니다. [소스 설치](release.md#소스-설치)를 사용한다면 저장소 루트에서 실행합니다. 단독 실행, [자동 승계](cluster.md#자동-승계)와 고정 허브는 [설치와 설정 파일 준비](../README.md#1-설치와-설정-파일-준비)를 마친 뒤 `.env`를 채웁니다. 각 서버는 로컬 DB를 씁니다. 고정 워커는 [워커 등록](cluster.md#워커-등록)에 따라 `yia join`을 실행하면 `.env` 없이도 기동됩니다.
 
 | 설정 | 의미 |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | BotFather에서 발급한 토큰. 자동 승계는 모든 기기에 같은 토큰을 넣습니다. 고정 워커에서는 비웁니다. |
-| `TELEGRAM_ALLOWED_USER_IDS` | 쉼표로 구분한 Telegram 사용자 숫자 ID. 이 앱은 하나의 소유자를 가정합니다. |
+| `TELEGRAM_ALLOWED_USER_IDS` | 쉼표로 구분한 [Telegram 사용자 숫자 ID](#telegram-사용자-id-확인). 이 앱은 하나의 소유자를 가정합니다. |
 | `YIA_MODE` | `standalone`(기본), `auto`(자동 승계), `hub`, `worker` 중 하나 |
 | `YIA_HOST_NAME`, `YIA_IDENTITY` | 고유한 서버명과 기억 소유자 이름. 서버명은 영문 소문자로 시작하는 1~32자의 소문자·숫자·밑줄·하이픈 조합입니다. |
 | `YIA_HUB_ADDRESS`, `YIA_HUB_PORT` | 자동 승계는 로컬 IPv4와 UDP·TCP 포트(기본 `0.0.0.0`, `9743`). 고정 허브의 수신 주소와 워커의 접속 주소는 기본 `127.0.0.1`, TCP `9743`입니다. |
@@ -29,6 +29,14 @@
 | `DISABLE_AUTOUPDATER` | 1. 두 CLI 모두 SDK와 함께 고정한 번들을 사용합니다. |
 
 Linux와 macOS 모두 단순한 한 줄 `KEY=value` 형식을 사용하세요. launchd 래퍼는 셸 코드나 변수 치환을 실행하지 않습니다. 인증값을 명령 인수나 로그에 넣지 마세요.
+
+### Telegram 사용자 ID 확인
+
+1. 봇을 사용할 계정으로 [Telegram Desktop](https://desktop.telegram.org/)에 로그인하세요.
+2. **설정 > 고급 > Telegram 데이터 내보내기**에서 계정 정보만 선택하고 JSON 형식으로 내보내세요.
+3. 내보낸 `result.json`의 [`personal_information` 안에 있는 `user_id`](https://core.telegram.org/import-export#personalinformation)를 확인하세요. 이 숫자를 `.env`의 `TELEGRAM_ALLOWED_USER_IDS=` 뒤에 적으세요.
+
+내보낸 파일에는 전화번호 등 개인정보가 포함되므로 저장소에 넣거나 공유하지 마세요.
 
 ### DM에서 소스 확인과 수정
 
@@ -53,7 +61,7 @@ DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인�
 
 `yia start`와 `yia run`은 기동 전에 읽기 전용으로 점검합니다. 수동 실행은 터미널, systemd는 서비스 로그, launchd는 `runtime/yia.log`에 설정 이름과 처리 방법이 표시됩니다. 선택 항목 누락이나 기본값 변경은 경고만 남깁니다. 필수 토큰·허용 사용자 ID가 없거나 실행 설정이 잘못되면 기존 설정 검증에 따라 기동을 중단합니다.
 
-저장소 루트에서 다음 명령을 사용합니다. 봇을 띄우거나 `--env-file`을 지정할 필요가 없습니다.
+설치 폴더에서 다음 명령을 사용합니다. 봇을 띄우거나 `--env-file`을 지정할 필요가 없습니다.
 
 | 명령 | 동작 |
 |---|---|
@@ -69,28 +77,68 @@ DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인�
 
 ### 구독 로그인
 
-봇을 실행할 OS 계정으로 다음 명령을 실행합니다. 호스트마다 별도로 로그인하고 현재 구독이 없는 쪽은 `enabled=false`로 둡니다. 활성 기본값을 `routing.chat`, `routing.scheduled`와 프로젝트별 `provider`에 지정하세요.
+각 기기에서 봇을 실행할 OS 계정으로 로그인하세요. `config/providers.toml`을 예시에서 복사하면 두 백엔드가 모두 켜져 있습니다. 사용할 백엔드에 맞춰 아래 값을 설정한 뒤 해당 로그인 명령만 실행하세요.
+
+| 사용할 백엔드 | `[providers.codex]`의 `enabled` | `[providers.claude]`의 `enabled` | `[routing]`의 `default`, `chat`, `scheduled` |
+|---|---|---|---|
+| Codex | `true` | `false` | 모두 `"codex"` |
+| Claude | `false` | `true` | 모두 `"claude"` |
+| 둘 다 | `true` | `true` | 항목별로 `"codex"` 또는 `"claude"` 선택 |
+
+등록한 프로젝트의 `provider`도 활성화한 백엔드로 지정하세요. 모델명을 비워 두면 각 CLI 기본값을 사용합니다. `plan_note`는 기록용입니다.
+
+배포판에서는 `./login.sh codex`, `./login.sh codex --device-auth` 또는 `./login.sh claude`를 실행하세요. 아래는 번들 CLI에 직접 접근하거나 로그인 상태를 확인할 때 사용할 명령입니다.
+
+#### Codex
+
+브라우저가 있는 기기에서는 다음 명령으로 로그인하고 상태를 확인합니다.
+
+```bash
+.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex login
+.venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex login status
+```
+
+브라우저가 없는 서버에서는 계정의 기기 코드 로그인을 활성화한 뒤 다음 명령으로 다른 기기에서 인증하세요.
 
 ```bash
 .venv/lib/python3.12/site-packages/codex_cli_bin/bin/codex login --device-auth
+```
+
+#### Claude
+
+```bash
 .venv/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude auth login
 .venv/lib/python3.12/site-packages/claude_agent_sdk/_bundled/claude auth status --text
 ```
 
-브라우저 인증은 CLI 안내에 따릅니다. Codex 기기 코드 로그인이 계정에서 비활성화된 경우 같은 CLI에서 `login`을 사용합니다. Claude의 브라우저 없는 계정은 전용 계정에서 `claude setup-token`을 실행하고 출력된 장기 토큰을 해당 계정의 보호된 실행 환경 `CLAUDE_CODE_OAUTH_TOKEN`으로만 전달할 수 있습니다. 토큰은 저장소에 두지 마세요. 실제로 사용하는 로그인 방식은 각 번들 CLI에서 확인합니다. `providers.toml`의 `plan_note`는 기록용입니다.
+브라우저 인증은 CLI 안내에 따릅니다. 브라우저가 없는 서버에서는 전용 계정에서 `claude setup-token`을 실행하고 출력된 장기 토큰을 해당 계정의 보호된 실행 환경 `CLAUDE_CODE_OAUTH_TOKEN`으로만 전달할 수 있습니다. 토큰은 저장소에 두지 마세요.
 
 ### 실행과 종료
 
-저장소 루트에서 기기에 맞는 스크립트를 실행하세요.
+같은 설치 폴더에서는 한 번에 봇 한 개만 실행하세요. 처음 실행할 때와 매일 점검할 때 활성화된 백엔드마다 테스트 요청을 보내며 구독 사용량이 소모됩니다. 실행 전에 [계정과 데이터 보호 설정](security.md#계정과-데이터)을 확인하세요.
+
+배포판은 두 운영체제에서 같은 명령을 사용합니다. 소스 설치는 기기에 맞는 하위 폴더를 사용하세요.
 
 | 기기 | 기동 | 상태 확인 | 종료 |
 |---|---|---|---|
-| Linux | `./scripts/linux/start.sh` | `./scripts/linux/status.sh` | `./scripts/linux/stop.sh` |
-| Mac | `./scripts/macos/start.sh` | `./scripts/macos/status.sh` | `./scripts/macos/stop.sh` |
+| 배포판 공통 | `./start.sh` | `./status.sh` | `./stop.sh` |
+| Linux 소스 | `./scripts/linux/start.sh` | `./scripts/linux/status.sh` | `./scripts/linux/stop.sh` |
+| Mac 소스 | `./scripts/macos/start.sh` | `./scripts/macos/status.sh` | `./scripts/macos/stop.sh` |
 
 현재 설치 폴더에 연결된 [systemd 서비스](#linux)나 [LaunchAgent](#macos)가 있으면 해당 서비스를 제어합니다. Linux 시스템 서비스의 기동·종료에는 `sudo`가 필요할 수 있습니다. 서비스가 없으면 `.venv/bin/yia`로 백그라운드에서 실행합니다. 기동 시 `.env`를 읽으며, 등록된 워커는 이 파일 없이도 실행할 수 있습니다. 종료해도 다음 부팅이나 로그인 시 자동 실행 설정은 유지됩니다.
 
 `status.sh`는 이 기기의 실행 상태와 실행 중인 PID를 표시합니다. 실행 중이면 종료 코드가 0입니다. Telegram 연결과 마스터·슬레이브 역할은 `/hosts`에서 확인하세요.
+
+소스 설치에서 직접 제어할 때는 다음 명령을 사용하세요.
+
+| 작업 | 저장소 루트에서 실행할 명령 |
+|---|---|
+| 터미널에서 실행 | `uv run --frozen --env-file .env yia run` (종료는 `Ctrl+C`) |
+| 백그라운드에서 실행 | `uv run --frozen --env-file .env yia start` |
+| 실행 상태 확인 | `.venv/bin/yia status` |
+| 수동 실행한 봇 종료 | `.venv/bin/yia stop` |
+
+백그라운드 실행 로그는 `runtime/yia.log`에 남습니다. [Linux의 systemd](#linux)나 [macOS의 launchd](#macos)로 자동 실행할 때는 수동 실행한 봇을 먼저 종료하고 서비스에서 `yia run`을 사용하세요.
 
 ### Telegram 연결
 
@@ -101,6 +149,12 @@ DM에서는 “폴더 목록 보여줘”, “notes-app 로그인 처리 확인�
 5. 예약은 한 호스트에만 등록합니다. 알림 대상은 등록 당시 값입니다. 변경한 경우 기존 예약의 대상을 확인하고 필요한 예약을 다시 만드세요.
 
 ## Linux
+
+릴리스 설치 후 자동 시작을 원하면 봇을 실행할 계정으로 `./install.sh --service`를 실행하세요. systemd 사용자 서비스 `yia.service`를 등록하고 활성화합니다. 현재 세션에서는 `./start.sh`로 기동하고, 로그는 `journalctl --user -u yia -n 50`으로 확인합니다. 자동 시작 해제는 `systemctl --user disable --now yia.service`를 사용합니다. 로그인 없이 부팅 직후부터 사용하려면 관리자가 해당 계정의 linger 설정을 확인해야 합니다.
+
+### 소스 설치용 시스템 서비스
+
+사용자 서비스와 중복 등록하지 마세요.
 
 전용 계정 `yia`에 유효한 홈 디렉터리를 마련합니다. `/opt/yia` 아래 설치하고 전용 계정에서 설정·로그인·가상환경을 준비합니다. 서비스 계정이 `.venv`가 가리키는 Python에도 접근 가능해야 합니다. Claude의 Linux 명령 샌드박스에는 bubblewrap과 socat 등 환경별 의존성이 필요합니다. 샌드박스 진단을 통과한 후 work를 켭니다.
 
@@ -118,6 +172,10 @@ journalctl -u yia -n 50
 호스트 부팅 후 `systemctl is-active yia`와 Telegram `/status`를 확인합니다. `yia run`의 종료 코드 2는 설정·토큰 오류, 3은 로컬 중복 실행 또는 Telegram 폴링 충돌입니다. systemd는 두 코드에서 반복 재시작하지 않습니다. 설정을 정정한 뒤 수동으로 재시작합니다.
 
 ## macOS
+
+릴리스 설치 후 `./install.sh --service`를 실행하면 현재 계정의 `~/Library/LaunchAgents/com.movingwoo.yia.plist`에 설치 폴더의 절대 경로가 등록됩니다. 현재 세션에서는 `./start.sh`로 기동하고 다음 로그인부터 자동으로 실행합니다. 자동 시작을 해제하려면 `./stop.sh` 실행 후 이 설치본의 plist를 LaunchAgents 밖으로 옮기세요.
+
+### 소스 설치용 LaunchAgent
 
 실행할 사용자로 로그인한 뒤 저장소 루트에서 plist의 경로를 실제 절대 경로로 바꿔 설치합니다. 아래 명령은 동일한 Label의 기존 설치본을 갱신합니다.
 
@@ -144,6 +202,20 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 
 ## 관측과 업데이트
 
+### 릴리스 설치본
+
+- `./update.sh --check`는 설치 버전과 최신 정식 버전을 비교합니다. `./update.sh`는 더 새 버전이 있을 때만 진행합니다. 별도 GitHub 인증과 Git 설치는 필요 없습니다.
+- 공개 릴리스의 [자산 메타데이터](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)에 있는 SHA-256과 다운로드를 대조합니다. 최초 설치는 릴리스의 `SHA256SUMS`와 `sha256sum 파일명`(Linux) 또는 `shasum -a 256 파일명`(Mac) 결과를 직접 비교할 수 있습니다.
+- 새 버전의 설치가 끝나야 기존 봇을 중지합니다. `current`를 새 버전으로 바꾸고 `.env`의 누락 항목을 추가한 뒤 실행 중이던 봇만 재시작합니다. 기동 확인은 로컬 프로세스 기준입니다. Telegram에서 `/status`, `/hosts`도 확인하세요.
+- 환경 동기화나 재기동 확인이 실패하면 이전 버전과 변경 전 환경 설정으로 복귀를 시도합니다. 이전 버전 폴더는 `app/`에 남습니다. DB는 자동으로 되돌리지 않습니다. 업데이트 전 아래 백업 절차를 확인하세요.
+- 여러 기기를 운영하면 한 대씩 업데이트하고 연결 상태를 확인하세요. 버전 간 호환성이 바뀌는 경우 해당 릴리스의 전환 절차를 따르세요.
+
+### 소스 설치에서 릴리스로 전환
+
+기존 폴더와 다른 위치에 압축을 풀고 `./install.sh`를 실행합니다. 기존 봇과 자동 시작을 중지하고 백업한 뒤 같은 OS 계정으로 `.env`, `config/`, `data/`와 필요한 작업 파일을 새 설치 폴더에 복사하세요. 인증서와 DB 권한을 유지하고 기존 가상환경과 PID 파일은 복사하지 마세요. 새 폴더에서 `./install.sh`를 다시 실행하고 작업 경로와 로그인을 확인합니다. 서비스 등록은 기존 설치를 가리키는 설정을 정리한 뒤 진행하세요.
+
+### 점검과 백업
+
 - 기동·매일 점검에서 두 SDK와 번들 CLI 버전을 확인합니다. 카나리는 새 스레드에서 인증·모델·응답 형식·입력량과 정책을 점검합니다. 120초 제한, 최초 카나리 입력량 대비 ±30% 변동, 최근 하루 오류율 20% 이상 또는 이전 7일 대비 캐시 적중률 30%p 이상 하락, 한도 초과 3회 이상을 살핍니다. 비율 기준은 중단을 제외한 5턴 이상에서 적용합니다.
 - 모델 목록 조회 중 구독 인증이나 한도 문제로 백엔드를 쓸 수 없으면 그날의 카나리를 생략합니다. 해당 서버에서 쓰지 않는 백엔드는 `config/providers.toml`에서 `enabled = false`로 바꾸고 라우팅 설정을 확인하세요. 구독 로그인 실패와 사용 한도 초과는 따로 표시합니다.
 - GitHub 조회는 `YIA_GITHUB_REPOSITORY`에 저장소를 지정한 서버만 실행합니다. 비공개 저장소의 HTTP 404는 이름이 틀리거나 토큰이 없거나 권한이 부족할 때도 나타납니다. 조회 실패만으로 Nightly 결과를 판단할 수 없습니다. 여러 서버에서 중복 점검할 필요가 없다면 한 곳만 설정하세요.
@@ -151,7 +223,7 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 - 공유 디렉터리의 `linux.json`과 `mac.json`은 버전과 UTC 관측 시각만 포함합니다. 두 계정의 파일 접근 권한을 확인하세요. 상대 기록이 48시간 이상 갱신되지 않거나 앱 버전이 다르면 알립니다. 릴리스마다 패키지 버전도 갱신하세요.
 - 각 서버는 일일 점검에서 로그인한 백엔드의 모델 목록을 직전 성공 기록과 비교합니다. 모델 추가·제외, 별칭, 기본 모델, 추론 강도 변경을 Telegram으로 알립니다. 첫 조회는 비교 기준만 저장합니다. 빈 응답이나 조회 실패 시 기존 기록과 선택을 유지합니다. 선택한 모델이나 강도가 사라지면 `/model`에서 다시 선택하거나 `/model default`로 복구하세요.
 - GitHub Nightly는 매일 한국 시각 03시 27분에 최신 SDK 호환성, 번들 모델 목록과 정책 문서를 확인합니다. 빈 임시 홈에서 로그인과 프롬프트 없이 수집하므로 서버별 계정에 표시되는 모델과 다를 수 있습니다. 최초 실행과 캐시 만료 후에는 새 기준을 저장합니다. 기본 브랜치에서 변경이나 실패를 감지하면 `yia-nightly` 이슈를 만듭니다. 호스트는 최근 성공이 48시간 넘게 없거나 새 이슈·릴리스가 나타나면 알립니다. 성공 기록이 한 건도 없다면 빈 목록을 처음 확인한 시점부터 48시간을 잽니다.
-- 같은 시각에 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#schedule)이 `openai-codex`와 `claude-agent-sdk`의 버전 업데이트를 확인합니다. 새 버전은 한 PR로 묶습니다. Nightly 수동 실행과 별개로 동작합니다. PR에서 `pyproject.toml`, `uv.lock`과 Linux·macOS CI 결과를 검토하고 병합하세요. 서버 반영은 아래의 배포 절차를 따릅니다.
+- 같은 시각에 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#schedule)이 `openai-codex`와 `claude-agent-sdk`의 버전 업데이트를 확인합니다. 새 버전은 한 PR로 묶습니다. Nightly 수동 실행과 별개로 동작합니다. PR에서 `pyproject.toml`, `uv.lock`과 Linux·macOS CI 결과를 검토하고 병합하세요. 서버 반영은 설치 방식에 맞는 업데이트 절차를 따릅니다.
 - 업데이트 전 로그와 `/usage`를 확인하고 DB를 SQLite 백업 API로 백업하세요. 실행 중인 WAL 파일과 분리하여 DB 본체만 복사하면 최근 데이터가 누락될 수 있습니다.
 
 ```bash
@@ -164,7 +236,9 @@ with sqlite3.connect("data/yia.db") as src, sqlite3.connect(f"data/yia-{stamp}.d
 PY
 ```
 
-CI를 통과한 태그를 선택해 Linux부터 수동으로 적용합니다. 아래 `TAG`에는 선택한 태그를 지정합니다.
+### 소스 설치본 업데이트
+
+시스템 서비스로 소스를 운영하는 경우 CI를 통과한 태그를 선택해 Linux부터 수동으로 적용합니다. 아래 `TAG`에는 선택한 태그를 지정합니다.
 
 ```bash
 git fetch --tags
