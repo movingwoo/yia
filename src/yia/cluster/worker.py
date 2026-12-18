@@ -177,6 +177,9 @@ class Worker(HostCommands):
                     if self.replica:
                         self.replica.restore(welcome["snapshot"])
                         self.replica.save()
+                        pin = cfg.wake_macs.get(self.master.host)
+                        result = await wake.verify(writer, link.peer, welcome.get("wake"), pin)
+                        wake.remember(self.router.store, self.master.host, result)
                     self.service.paused = welcome["paused"]
                 delay = 1
                 log.info("worker_ready host=%s", cfg.host)

@@ -8,6 +8,7 @@ import ssl
 from collections import Counter
 from dataclasses import dataclass
 
+from yia.adapters.work import WORK_MODES
 from yia.core.models import SessionKey
 from yia.core.router import coordinates
 
@@ -18,8 +19,8 @@ from .pairing import PREFIX, Pairing
 log = logging.getLogger(__name__)
 WAKE_TIMEOUT = 90
 OPTIONS = {
+    **WORK_MODES,
     "allow": "허용",
-    "deny": "거부",
     "session": "이 세션 동안 허용",
     "codex": "codex로 재시도",
     "claude": "claude로 재시도",
@@ -89,7 +90,13 @@ class Remote:
             if not options or not isinstance(options, list) or len(options) > 3:
                 raise ValueError
             choices = {k: OPTIONS[k] for k in options}
-            if self.ui.service.paused and "allow" in choices:
+            if {"cli", "scoped"}.intersection(choices) and (
+                key.external_id != str(delivery.user)
+                or delivery.command not in {"", "work"}
+                or choices != WORK_MODES
+            ):
+                raise ValueError
+            if self.ui.service.paused and {"allow", "cli", "scoped"}.intersection(choices):
                 return None
             prefix = f"[{self.name}] "
             return await self.ui.choose(
@@ -223,18 +230,24 @@ class Hosts:
                 if hello.get("policy") != policy(self.ui.settings):
                     log.warning("worker_rejected host=%s reason=telegram_policy", name)
                     return
-                record = await wake.discover(
-                    writer, certificate=link.peer, advertised=hello.get("wake")
-                )
+                pin = self.ui.settings.wake_macs.get(name)
+                check = wake.verify(writer, link.peer, hello.get("wake"), pin)
+                state = {}
+                if self.replica:
+                    # The slave may need to wake this master after taking over.
+                    result, state["wake"] = await asyncio.gather(check, wake.discover(writer))
+                else:
+                    result = await check
                 # Discovery can yield to revocation or another connection for this name.
                 if self.certs.get(link.peer) != name or name in self.peers:
                     return
                 if self.replica and self._active.get(link.peer) != name:
                     return
-                self.ui.router.store.set_state("wake:" + name, record)
+                wake.remember(self.ui.router.store, name, result)
                 remote = Remote(self.ui, name, link)
                 self.peers[name] = remote
-                state = {"snapshot": self.replica.snapshot()} if self.replica else {}
+                if self.replica:
+                    state["snapshot"] = self.replica.snapshot()
                 await link.send(version=VERSION, paused=self.ui.service.paused, **state)
                 self.finish_wake(name, "온라인. 서버가 다시 연결됐어요.")
                 log.info("worker_online host=%s", name)
@@ -289,8 +302,13 @@ class Hosts:
             return f"[{name}] 이미 깨우기 신호를 보냈어요. 연결을 기다리고 있어요."
         record = self.ui.router.store.state("wake:" + name)
         if not record:
-            return "" if automatic else f"[{name}] 깨우기 조건이 확인되지 않았어요. /hosts"
-        if not wake.send(record, cert):
+            if automatic:
+                return ""
+            reason = self.ui.router.store.state("wake_reason:" + name)
+            return f"[{name}] 깨우기 조건 미확인 · " + (
+                reason or "두 서버가 같은 LAN에 있을 때 YIA를 다시 연결하세요. /hosts"
+            )
+        if not wake.send(record, cert, self.ui.settings.wake_macs.get(name)):
             return "" if automatic else f"[{name}] 현재 네트워크에서 깨우기 신호 전송에 실패했어요."
         timer = asyncio.get_running_loop().call_later(
             WAKE_TIMEOUT, self.finish_wake, name, "재연결을 확인하지 못했어요. /hosts"
@@ -403,6 +421,8 @@ class Hosts:
                     line += " · 연결 대기 중"
                 elif name != cfg.host and self.ui.router.store.state("wake:" + name):
                     line += " · WoL 감지"
+                elif name != cfg.host and self.ui.router.store.state("wake_reason:" + name):
+                    line += " · WoL 미확인"
                 lines.append(line)
             lines.append("/host <서버명> · 서버 전환")
             if self.can_pair(key, user):

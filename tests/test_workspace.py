@@ -114,7 +114,7 @@ async def test_dm_read_propose_approve_and_return_to_same_chat(app, repo):
         return result
 
     app.fake.run_turn = turn
-    app.ui.choose = AsyncMock(return_value="allow")
+    app.ui.choose = AsyncMock(return_value="scoped")
     await app.ui.dispatch(message("소스 확인"))
     app.ui.choose.assert_not_awaited()
     first = app.store.get(app.route)
@@ -124,7 +124,7 @@ async def test_dm_read_propose_approve_and_return_to_same_chat(app, repo):
     tid, text, kwargs = app.fake.history[-1]
     profile = kwargs["profile"]
     assert profile.lane == "work" and profile.cwd == repo
-    assert profile.ephemeral and profile.writable and not profile.browse
+    assert profile.ephemeral and profile.writable and not profile.browse and not profile.cli
     assert "고쳐줘" in text and "app.py 수정 후 테스트" in text
     assert tid != first.thread_id and app.store.get(app.route).thread_id == first.thread_id
     await app.ui.dispatch(message("다시 확인"))
@@ -145,10 +145,12 @@ async def test_dm_explicit_work_guard_and_yolo(app, repo):
     assert "모델 test-model" in status and "승인 요청" in status and str(repo.parent) in status
     app.ui.settings = replace(app.settings, yolo=True)
     await app.ui.dispatch(message("/status"))
-    assert "무승인 (YOLO)" in app.bot.send_message.await_args.kwargs["text"]
+    assert "추가 승인 생략 (YOLO)" in app.bot.send_message.await_args.kwargs["text"]
+    app.ui.choose = AsyncMock(return_value="cli")
     await app.ui.dispatch(message(cmd))
     assert app.fake.history[-1][1] == "테스트 추가"
     assert app.fake.history[-1][2]["profile"].cwd == repo
+    assert app.fake.history[-1][2]["profile"].cli
     assert not app.store.get(app.route)
     for text in ("/work", "/work ../outside x", "/work missing x", "/panic", cmd):
         await app.ui.dispatch(message(text))
@@ -174,12 +176,63 @@ async def test_stop_and_changed_path_fail_closed(app, repo):
     async def swap(*args):
         repo.rename(repo.with_name("replaced"))
         repo.symlink_to(app.tmp_path)
-        return "allow"
+        return "cli"
 
     app.ui.choose = swap
     await app.ui.dispatch(message(cmd))
     assert "경로가 변경" in app.bot.send_message.await_args.kwargs["text"]
     assert not app.fake.history
+
+
+@pytest.mark.parametrize("approvals", [True, False])
+async def test_cli_choice_is_a_fresh_dm_decision_per_request(app, repo, approvals):
+    app.fake.capabilities = replace(app.fake.capabilities, approvals=approvals)
+    app.ui.settings = replace(app.settings, yolo=True)
+    app.ui.choose = AsyncMock(side_effect=["cli", "scoped", None, "session", "allow"])
+    for _ in range(5):
+        await app.ui.dispatch(message('/work "notes app" 검증 후 PR 올려줘'))
+    assert app.ui.choose.await_count == 5
+    _, user, notice, choices = app.ui.choose.await_args.args
+    assert user == 100 and set(choices) == {"cli", "scoped", "deny"}
+    assert all(word in notice for word in ("PR 올려줘", "인증 정보", "일반 CLI", str(repo)))
+    first, second = app.fake.history
+    assert first[2]["profile"].cli and not second[2]["profile"].cli
+    assert "GitHub CLI" in first[2]["developer_instructions"]
+    assert "GitHub CLI" not in second[2]["developer_instructions"]
+    assert first[0] != second[0] and not app.store.get(app.route) and not app.ui.grants
+    work = app.router.workspace_work(app.route, repo.name)
+    events = WorkEvents(app.ui, work, 101)
+    with pytest.raises(Refused):
+        await app.service.turn(work, "other user", events)
+    with pytest.raises(Refused):
+        await app.service.turn(replace(work, profile=first[2]["profile"]), "reuse", events)
+    assert app.ui.choose.await_count == 5
+
+
+async def test_cli_routing_to_both_sdks_is_ephemeral_and_explicit(app, repo):
+    work = app.router.workspace_work(app.route, repo.name)
+    cli = replace(work.profile, cli=True)
+    for change in ({"dm": False}, {"ephemeral": False}, {"lane": "scheduled"}, {"lane": "chat"}):
+        with pytest.raises(ValueError):
+            replace(cli, **change)
+    codex = CodexBackend("base", repo, client=AsyncMock())
+    options = codex.options("work", cli)
+    assert options["sandbox"] is Sandbox.full_access
+    assert options["config"]["features"]["shell_tool"]
+    assert "permissions" not in options["config"]
+    assert codex.options("work", work.profile)["sandbox"] is None
+    events = WorkEvents(app.ui, work, 100)
+    app.ui.choose = AsyncMock(return_value="deny")
+    claude = ClaudeBackend("base").options("pending-1", "work", cli, events)
+    assert claude.permission_mode == "bypassPermissions" and not claude.sandbox["enabled"]
+    assert claude.extra_args == {"no-session-persistence": None}
+    assert claude.can_use_tool is None
+    guard = claude.hooks["PreToolUse"][0].hooks[0]
+    decision = await guard(
+        {"tool_name": "Bash", "tool_input": {"command": "gh pr create"}}, None, None
+    )
+    assert decision["hookSpecificOutput"]["permissionDecision"] == "allow"
+    app.ui.choose.assert_not_awaited()
 
 
 async def test_provider_access_is_dm_only(app, repo):

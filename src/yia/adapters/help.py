@@ -100,6 +100,8 @@ def help_page(topic, *, username, group, can_pair, auto=False):
             note = (
                 "DM에서는 폴더를 탐색하고 소스를 읽은 뒤 ‘그 부분 고쳐줘’라고 해도 돼요. "
                 "공백이 있는 폴더명은 큰따옴표로 감싸세요. "
+                "Git push나 PR 생성은 요청 후 ‘일반 CLI’를 선택하세요. "
+                "이 요청에 한해 서버 계정의 파일과 네트워크에 접근할 수 있어요. "
                 "/status로 경로와 승인 설정을 확인하세요. " + note
             )
         if key == "host":

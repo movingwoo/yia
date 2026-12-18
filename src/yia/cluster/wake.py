@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import logging
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,9 +14,13 @@ from pathlib import Path
 
 import psutil
 
+from yia.settings import mac_address
+
 from . import tls
 
 PRIVATE = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+TAILNET = IPv4Network("100.64.0.0/10")
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -24,19 +30,10 @@ class Interface:
     broadcast: str
 
 
-def _mac(value):
-    if not isinstance(value, str) or not re.fullmatch(
-        r"(?:[0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2}", value
-    ):
-        return None
-    raw = bytes(int(part, 16) for part in value.split(":"))
-    return raw.hex(":") if any(raw) and (raw[0] & 1) == 0 else None
-
-
-def _interface(local, peer):
-    source, remote = IPv4Address(local), IPv4Address(peer)
-    if source == remote or not any(source in net and remote in net for net in PRIVATE):
-        return None
+def _interfaces(local, peer):
+    remote = IPv4Address(peer)
+    if not any(remote in net for net in PRIVATE):
+        return
     stats = psutil.net_if_stats()
     for name, addresses in psutil.net_if_addrs().items():
         if name not in stats or not stats[name].isup:
@@ -46,21 +43,26 @@ def _interface(local, peer):
                 continue
         elif sys.platform != "darwin" or not re.fullmatch(r"en\d+", name):
             continue
-        mac = next((_mac(a.address) for a in addresses if a.family == psutil.AF_LINK), None)
+        mac = next((mac_address(a.address) for a in addresses if a.family == psutil.AF_LINK), None)
         for addr in addresses:
-            if addr.family != socket.AF_INET or addr.address != local or not mac:
+            if addr.family != socket.AF_INET or (local and addr.address != local) or not mac:
                 continue
-            if not addr.netmask or not addr.broadcast or addr.ptp:
+            if addr.address == peer or not addr.netmask or not addr.broadcast or addr.ptp:
                 continue
-            net = IPv4Interface((local, addr.netmask)).network
+            net = IPv4Interface((addr.address, addr.netmask)).network
             if (
                 any(net.subnet_of(scope) for scope in PRIVATE)
                 and remote in net
                 and remote not in {net.broadcast_address, net.network_address}
                 and str(net.broadcast_address) == addr.broadcast
             ):
-                return Interface(name, mac, addr.broadcast)
-    return None
+                yield addr.address, Interface(name, mac, addr.broadcast)
+
+
+def _interface(local, peer):
+    if not local:
+        return None
+    return next((lan for _, lan in _interfaces(local, peer)), None)
 
 
 def _read(*args):
@@ -79,6 +81,24 @@ def _read(*args):
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def _direct_peer(local, peer):
+    # Resolve only the authenticated connection via the local daemon. Never trust
+    # a LAN address supplied by a worker or guess from the list of possible endpoints.
+    binary = shutil.which("tailscale", path="/usr/bin:/usr/local/bin:/opt/homebrew/bin")
+    if not binary:
+        return None
+    status = json.loads(_read(binary, "status", "--json"))
+    if local not in status["Self"]["TailscaleIPs"]:
+        return None
+    matches = [p for p in status["Peer"].values() if peer in p["TailscaleIPs"]]
+    if len(matches) != 1 or not matches[0].get("Active") or matches[0].get("PeerRelay"):
+        return None
+    address, _, port = matches[0]["CurAddr"].partition(":")
+    if port.isdecimal() and 0 < int(port) <= 65535:
+        return str(IPv4Address(address))
+    return None
 
 
 def _enabled(name):
@@ -112,30 +132,45 @@ def _neighbor(peer, name):
     if sys.platform == "darwin":
         line = _read("arp", "-n", peer)
         found = re.search(rf"\({re.escape(peer)}\) at (\S+) on {re.escape(name)}\b", line)
-        return _mac(found[1]) if found else None
-    for line in Path("/proc/net/arp").read_text().splitlines():
+        return mac_address(found[1]) if found else None
+    try:
+        entries = Path("/proc/net/arp").read_text().splitlines()
+    except OSError:
+        return None
+    for line in entries:
         fields = line.split()
         if len(fields) == 6 and fields[0] == peer and fields[5] == name and int(fields[2], 16) & 2:
-            return _mac(fields[3])
+            return mac_address(fields[3])
     return None
 
 
-def _inspect(local, peer, identity, offered):
-    lan = _interface(local, peer)
-    if not lan:
-        return None
+def _inspect(local, peer, identity, offered, pinned=None):
+    if IPv4Address(local) in TAILNET and IPv4Address(peer) in TAILNET:
+        peer = _direct_peer(local, peer)
+        candidates = list(_interfaces(None, peer)) if peer else []
+        if len(candidates) != 1:
+            return None
+        local, lan = candidates[0]
+    else:
+        lan = _interface(local, peer)
+        if not lan:
+            return None
     if identity is None:
         return lan.mac if _enabled(lan.name) else None
-    if offered != lan.mac and _neighbor(peer, lan.name) == offered:
-        return json.dumps(dict(key=identity, local=local, peer=peer, lan=asdict(lan), mac=offered))
-    return None
+    observed = _neighbor(peer, lan.name)
+    # A local pin may fill an empty ARP cache. Never override conflicting evidence.
+    if offered == lan.mac or (observed or pinned) != offered or (pinned and pinned != offered):
+        return None
+    return json.dumps(
+        dict(key=identity, local=local, peer=peer, lan=asdict(lan), mac=offered, pin=pinned)
+    )
 
 
-async def discover(writer, *, certificate=None, advertised=None):
+async def discover(writer, *, certificate=None, advertised=None, pinned=None):
     """Worker returns its enabled MAC. Hub returns a verified, key-bound record."""
     identity = None
     if certificate is not None:
-        advertised = _mac(advertised)
+        advertised = mac_address(advertised)
         if not advertised:
             return None
         identity = tls.pin(certificate).hex()
@@ -147,19 +182,49 @@ async def discover(writer, *, certificate=None, advertised=None):
                 writer.get_extra_info("peername")[0],
                 identity,
                 advertised,
+                pinned,
             )
-    except (OSError, ValueError, TypeError, psutil.Error):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, psutil.Error) as exc:
+        log.info("wake_detection_failed type=%s", type(exc).__name__)
         return None
 
 
-def send(record, certificate):
+async def verify(writer, certificate, advertised, pinned=None):
+    record = await discover(writer, certificate=certificate, advertised=advertised, pinned=pinned)
+    reason = None
+    if not record:
+        try:
+            tailnet = IPv4Address(writer.get_extra_info("peername")[0]) in TAILNET
+        except ValueError:
+            tailnet = False
+        if not mac_address(advertised):
+            reason = "상대 서버의 유선 WoL 설정과 같은 LAN 연결을 확인하세요."
+        elif pinned:
+            reason = "YIA_WAKE_MACS와 실제 유선 MAC 주소, 같은 LAN 연결을 확인하세요."
+        else:
+            reason = "상대의 LAN 주소를 검증하지 못했어요. ARP 또는 YIA_WAKE_MACS를 확인하세요."
+        if tailnet:
+            reason += " 양쪽 YIA 버전과 Tailscale의 LAN 직접 연결을 확인하세요."
+    return record, reason
+
+
+def remember(store, name, result):
+    record, reason = result
+    store.set_state("wake:" + name, record)
+    store.set_state("wake_reason:" + name, reason)
+    log.info("wake_verified host=%s available=%s", name, bool(record))
+
+
+def send(record, certificate, pinned=None):
     """Re-check the local network, then emit one non-routable magic packet."""
     try:
         target = json.loads(record)
-        if target["key"] != tls.pin(certificate).hex():
+        if target["key"] != tls.pin(certificate).hex() or target.get("pin") != pinned:
             return False
         lan = _interface(target["local"], target["peer"])
-        mac = _mac(target["mac"])
+        mac = mac_address(target["mac"])
+        if pinned and mac != pinned:
+            return False
         if not lan or asdict(lan) != target["lan"] or not mac or mac == lan.mac:
             return False
         packet = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16

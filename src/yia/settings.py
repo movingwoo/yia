@@ -58,6 +58,28 @@ def peer_addresses(value, default_port):
     return tuple(dict.fromkeys(peers))
 
 
+def mac_address(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:[0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2}", value
+    ):
+        return None
+    raw = bytes(int(part, 16) for part in value.split(":"))
+    return raw.hex(":") if any(raw) and (raw[0] & 1) == 0 else None
+
+
+def wake_macs(value):
+    pins = {}
+    for item in value.split(","):
+        if not item.strip():
+            continue
+        name, _, address = item.strip().partition("=")
+        mac = mac_address(address)
+        if not HOST_NAME.fullmatch(name) or name in pins or not mac:
+            raise ValueError("YIA_WAKE_MACS의 서버 이름과 유선 MAC 주소를 확인하세요.")
+        pins[name] = mac
+    return pins
+
+
 @dataclass(frozen=True)
 class Project:
     path: Path
@@ -168,6 +190,7 @@ class Settings:
     hub_public_address: str = ""
     peers: tuple[tuple[str, int], ...] = ()
     yolo: bool = False
+    wake_macs: dict[str, str] = field(default_factory=dict, repr=False)
 
     @classmethod
     def load(cls, env=None):
@@ -273,4 +296,5 @@ class Settings:
             env.get("YIA_HUB_PUBLIC_ADDRESS", "").strip(),
             peers,
             yolo == "true",
+            wake_macs(env.get("YIA_WAKE_MACS", "")),
         )

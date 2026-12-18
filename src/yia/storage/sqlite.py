@@ -168,7 +168,9 @@ class SQLite:
     def disable_host(self, host):
         # Reusing a revoked server's name must never resume delivery to it.
         with self.db:
-            self.db.execute("DELETE FROM state WHERE name=?", ("wake:" + host,))
+            self.db.execute(
+                "DELETE FROM state WHERE name IN (?, ?)", ("wake:" + host, "wake_reason:" + host)
+            )
             self.db.execute(
                 "UPDATE state SET value='disabled:' WHERE name LIKE 'host:%' AND value=?", (host,)
             )

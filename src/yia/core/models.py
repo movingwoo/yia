@@ -54,6 +54,13 @@ class ExecutionProfile:
     dm: bool = False
     model: str | None = None
     effort: str | None = None
+    cli: bool = False
+
+    def __post_init__(self):
+        if self.cli and not (
+            self.dm and self.lane == "work" and self.ephemeral and self.writable and self.approvals
+        ):
+            raise ValueError("일반 CLI는 일회성 DM 작업 전용입니다.")
 
     @property
     def browse(self):
@@ -128,3 +135,4 @@ class ApprovalRequest:
 
 
 type ApprovalDecision = Literal["allow", "deny", "session"]
+type WorkMode = Literal["scoped", "cli", "deny"]

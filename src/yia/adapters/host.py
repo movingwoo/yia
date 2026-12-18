@@ -169,9 +169,9 @@ class HostCommands:
                         reply = f"[{self.settings.host}] " + reply
                         if route.profile.browse:
                             reply += f"\n탐색 경로 {route.profile.cwd}"
-                            reply += "\n수정·명령 " + (
-                                "무승인 (YOLO)" if self.settings.yolo else "승인 요청"
-                            )
+                            reply += "\n작업마다 승인 요청 · 폴더 내 작업 / 일반 CLI"
+                            if self.settings.yolo:
+                                reply += "\n폴더 내 작업의 추가 승인 생략 (YOLO)"
                         if self.service.paused:
                             reply += "\nwork 비활성화"
                         if not self.service.registry.available(route.provider):

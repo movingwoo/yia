@@ -7,6 +7,8 @@ from telegram.error import TelegramError
 
 from yia.core.models import ApprovalRequest, ToolActivity
 
+WORK_MODES = {"scoped": "폴더 내 작업", "cli": "일반 CLI", "deny": "거부"}
+
 
 def mask(text, *, assignments=True):
     if assignments:
@@ -37,7 +39,10 @@ class WorkEvents:
         self.updated = None
         self.scope = (route.key, route.provider, user, str(route.profile.cwd))
         self.dm = (
-            route.profile.dm and route.profile.lane == "work" and route.key.external_id == str(user)
+            route.profile.dm
+            and route.profile.lane == "work"
+            and route.key.channel == "telegram"
+            and route.key.external_id == str(user)
         )
         self.prompt = prompt if self.dm else ""
 
@@ -60,6 +65,23 @@ class WorkEvents:
             except TelegramError:
                 pass
         await self.adapter.send(self.route.key, text)
+
+    async def choose_work_mode(self):
+        # Never inherit an unrestricted turn from YOLO, a session grant or a previous button.
+        if not self.dm or self.adapter.service.paused:
+            return "deny"
+        message = mask(
+            f"[{self.adapter.settings.host}] {self.route.provider} · 이번 요청의 실행 권한\n"
+            f"{self.route.profile.cwd}\n\n{self.prompt}\n\n"
+            "폴더 내 작업 · 샌드박스에서 수정과 명령 실행. 외부 통신 차단.\n"
+            "일반 CLI · 이 서버의 계정 권한으로 다른 폴더와 인증 정보에 접근하고 "
+            "외부 통신, push, PR 발행까지 추가 승인 없이 할 수 있어요."
+        )
+        if len(message.encode("utf-16-le")) > 8000:
+            await self.adapter.send(self.route.key, "승인할 내용이 너무 길어 거부했어요.")
+            return "deny"
+        choice = await self.adapter.choose(self.route.key, self.user, message, WORK_MODES)
+        return choice if choice in WORK_MODES and not self.adapter.service.paused else "deny"
 
     async def request_approval(self, request: ApprovalRequest):
         if self.adapter.service.paused:
