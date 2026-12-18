@@ -419,3 +419,32 @@ async def test_master_yields_if_suspended_or_telegram_unreachable(network, failu
     if failure == "sleep":
         await eventually(lambda: "mac" in linux.control.adapter.hosts.peers)
     assert n.owners == ["mac", "linux1"] and not n.overlap
+
+
+async def test_new_master_can_wake_previous_master_using_local_verification(network, monkeypatch):
+    from unittest.mock import Mock
+
+    from yia.cluster import wake
+
+    mac = "02:00:01:02:03:04"
+
+    def inspect(local, peer, identity, advertised, pinned):
+        if identity is None:
+            return mac
+        return identity if advertised == mac else None
+
+    monkeypatch.setattr(wake, "_inspect", inspect)
+    send = Mock(return_value=True)
+    monkeypatch.setattr(wake, "send", send)
+    first = network.start("linux1")
+    await eventually(lambda: network.active == {"linux1"})
+    second = network.start("mac")
+    await eventually(lambda: second.store.state("wake:linux1"))
+    cert = first.control.discovery.me.cert
+    record = tls.pin(cert).hex()
+    assert second.store.state("wake:linux1") == record
+    first.stop.set()
+    await first.task
+    await eventually(lambda: network.active == {"mac"})
+    assert "신호를 보냈어요" in (await network.send(50, "/wake linux1"))[1]
+    send.assert_called_once_with(record, cert, None)

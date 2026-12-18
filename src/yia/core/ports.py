@@ -10,6 +10,7 @@ from .models import (
     StoredSession,
     ToolActivity,
     TurnOutcome,
+    WorkMode,
 )
 
 
@@ -23,6 +24,7 @@ class BackendCapabilities:
 
 class TurnEvents(Protocol):
     async def on_progress(self, activity: ToolActivity) -> None: ...
+    async def choose_work_mode(self) -> WorkMode: ...
     async def request_approval(self, request: ApprovalRequest) -> ApprovalDecision: ...
 
 

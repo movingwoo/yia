@@ -47,15 +47,17 @@ def claude_work(profile, events, wait):
             name = data.get("file_path") or data.get("notebook_path") or data.get("path")
             if not name and tool not in {"Glob", "Grep"}:
                 return deny()
-            target = inside(root, name or ".")
+            target = (name or ".") if profile.cli else inside(root, name or ".")
             if target is None:
                 return deny()
             detail = str(target)
             if tool in {"Grep", "Glob"}:
                 detail += " · " + str(data.get("pattern", ""))
         await events.on_progress(ToolActivity(tool, detail))
-        if (tool in READ and tool in profile.auto_allow) or (
-            tool in EDIT and profile.trusted_edits
+        if (
+            profile.cli
+            or (tool in READ and tool in profile.auto_allow)
+            or (tool in EDIT and profile.trusted_edits)
         ):
             return PermissionResultAllow()
         decision = await events.request_approval(ApprovalRequest(tool, detail, str(root)))
@@ -72,6 +74,15 @@ def claude_work(profile, events, wait):
             }
         }
 
+    hooks = {"PreToolUse": [HookMatcher(hooks=[guard], timeout=wait + 10, on_failure="block")]}
+    if profile.cli:
+        return dict(
+            tools=TOOLS,
+            permission_mode="bypassPermissions",
+            hooks=hooks,
+            sandbox={"enabled": False},
+        )
+
     denied = [str(Path.home() / folder) for folder in (".ssh", ".codex", ".claude")]
     denied.extend(str(Path.cwd() / p) for p in ("data", "config", ".env"))
     if not profile.dm or not root.is_relative_to(Path.cwd() / "runtime/workspace"):
@@ -85,7 +96,7 @@ def claude_work(profile, events, wait):
         tools=TOOLS,
         permission_mode="acceptEdits" if profile.trusted_edits else "default",
         can_use_tool=decide,
-        hooks={"PreToolUse": [HookMatcher(hooks=[guard], timeout=wait + 10, on_failure="block")]},
+        hooks=hooks,
         sandbox={
             "enabled": True,
             "failIfUnavailable": True,

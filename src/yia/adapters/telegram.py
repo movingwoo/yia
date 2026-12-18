@@ -49,7 +49,7 @@ class TelegramAdapter(HostCommands):
             user,
             choices,
             self.settings.timeout,
-            lambda markup: self.send(key, text, reply_markup=markup),
+            lambda markup: self.send(key, text, reply_markup=markup, disable_web_page_preview=True),
         )
 
     async def cancel_buttons(self, key):

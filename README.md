@@ -33,7 +33,7 @@ cp -n config/providers.example.toml config/providers.toml
 cp -n config/projects.example.toml config/projects.toml
 ```
 
-1. `.env`에 `TELEGRAM_ALLOWED_USER_IDS`, `YIA_HOST_NAME`과 실행 모드를 설정합니다. 단독 실행, 자동 승계와 고정 허브에는 `TELEGRAM_BOT_TOKEN`도 지정합니다. 예시의 GitHub 저장소는 실제 배포 저장소로 바꾸거나 비워 둡니다.
+1. `.env`에 `TELEGRAM_ALLOWED_USER_IDS`, `YIA_HOST_NAME`과 실행 모드를 설정합니다. 단독 실행, 자동 승계와 고정 허브에는 `TELEGRAM_BOT_TOKEN`도 지정합니다. GitHub 점검이 필요할 때만 `YIA_GITHUB_REPOSITORY`에 `owner/repo`를 지정합니다.
 2. `config/providers.toml`에서 사용할 백엔드만 켭니다. 기본 설정은 Codex입니다. 모델명을 비워 두면 각 CLI 기본값을 사용합니다.
 3. [운영 절차](docs/operations.md)에 따라 로그인합니다. [보안 경계](docs/security.md)를 확인한 후 실행합니다. 연결 후 각 호스트의 활성 백엔드별 카나리 턴이 구독 사용량을 소모합니다.
 
@@ -57,7 +57,9 @@ DM에서 `/host`와 `/status`로 현재 서버와 작업 경로를 확인하세�
 2. “notes-app 로그인 코드를 찾아서 오류 원인을 설명해줘.”
 3. “방금 확인한 문제를 고치고 테스트해줘.”
 
-폴더와 할 일을 이미 안다면 `/work notes-app 로그인 오류 수정하고 테스트해줘` 한 번으로 요청합니다. 기본은 수정·명령 실행 전 승인입니다. [무승인 실행 설정과 주의점](docs/security.md#작업-승인)을 확인하세요.
+폴더와 할 일을 이미 안다면 `/work notes-app 로그인 오류 수정하고 테스트해줘` 한 번으로 요청합니다. 작업마다 시작 폴더와 요청을 확인하고 **폴더 내 작업**, **일반 CLI**, **거부** 중 하나를 누릅니다.
+
+예를 들어 “notes-app에서 로그인 오류를 고치고 테스트한 뒤 PR을 올려줘”라고 요청하고 **일반 CLI**를 선택하면 해당 서버에서 Git과 GitHub CLI를 사용할 수 있습니다. 이 선택은 한 번만 적용됩니다. **같은 요청에서 푸시와 PR 생성 직전에 다시 묻지 않습니다.** [실행 권한과 주의점](docs/security.md#작업-승인)을 확인하세요.
 
 | 분야 | 명령 예시 | 동작 |
 |---|---|---|

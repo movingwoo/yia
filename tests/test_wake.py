@@ -137,3 +137,79 @@ async def test_pin_local_interface_and_verify_arp_before_broadcast(linux, tmp_pa
         interface(monkeypatch, "eth0", HUB, "02:01:02:03:04:06")
         assert not wake.send(record, cert)
         assert sock.sendto.call_count == 2
+
+
+def test_wake_pins_are_local_and_validated(app):
+    from yia.settings import Settings
+
+    values = {**app.env, "YIA_WAKE_MACS": "linux=2:0:1:2:3:4, mac=" + LOCAL_MAC}
+    cfg = Settings.load(values)
+    assert cfg.wake_macs == {"linux": MAC, "mac": LOCAL_MAC}
+    assert MAC not in repr(cfg)
+    for raw in ("missing", "bad name=" + MAC, "a=ff:ff:ff:ff:ff:ff", f"a={MAC},a={LOCAL_MAC}"):
+        with pytest.raises(ValueError, match="YIA_WAKE_MACS"):
+            Settings.load({**app.env, "YIA_WAKE_MACS": raw})
+
+
+async def test_direct_tailscale_connection_uses_physical_lan_only(linux, tmp_path, monkeypatch):
+    import json
+
+    tls.generate(tmp_path / "tls")
+    cert = tls.read_cert(tmp_path / "tls/local.crt")
+    local, remote = "100.90.0.1", "100.119.0.2"
+    node = {"TailscaleIPs": [remote], "Active": True, "CurAddr": f"{HUB}:41641"}
+    status = {"Self": {"TailscaleIPs": [local]}, "Peer": {"key": node}}
+    monkeypatch.setattr(wake.shutil, "which", lambda *a, **k: "/usr/bin/tailscale")
+    monkeypatch.setattr(wake, "_read", lambda *args: json.dumps(status))
+    monkeypatch.setattr(wake, "_enabled", lambda name: name == "eth0")
+    writer = link(local, remote)
+    assert await wake.discover(writer) == MAC
+
+    # Reverse roles. Check the authenticated peer separately from the physical neighbor.
+    node["CurAddr"] = WORKER + ":41641"
+    interface(monkeypatch, "eth0", HUB, LOCAL_MAC)
+    neighbor = Mock(return_value=MAC)
+    monkeypatch.setattr(wake, "_neighbor", neighbor)
+    record, reason = await wake.verify(writer, cert, MAC)
+    assert record and reason is None
+    neighbor.assert_called_once_with(WORKER, "eth0")
+    with patch.object(wake.socket, "socket") as factory:
+        sock = factory.return_value.__enter__.return_value
+        sock.sendto.return_value = 102
+        assert wake.send(record, cert)
+        sock.bind.assert_called_once_with((HUB, 0))
+        assert sock.sendto.call_args.args[1] == ("192.168.5.255", 9)
+    for address in ("", "192.168.6.1:123", "192.168.5.255:9", "1.1.1.1:123", "[::1]:1", "bad:123"):
+        node["CurAddr"] = address
+        failed, hint = await wake.verify(writer, cert, MAC, MAC)
+        assert failed is None and "Tailscale" in hint
+    node["CurAddr"] = WORKER + ":41641"
+    for change in ({"Active": False}, {"PeerRelay": "relay"}, {"TailscaleIPs": ["100.120.0.3"]}):
+        status["Peer"]["key"] = node | change
+        assert await wake.discover(writer, certificate=cert, advertised=MAC) is None
+    assert neighbor.call_count == 1
+
+
+async def test_local_pin_only_fills_missing_arp_for_authenticated_enabled_peer(
+    linux, tmp_path, monkeypatch
+):
+    tls.generate(tmp_path / "tls")
+    cert = tls.read_cert(tmp_path / "tls/local.crt")
+    writer = link(HUB, WORKER)
+    interface(monkeypatch, "eth0", HUB, LOCAL_MAC)
+    neighbor = Mock(return_value=None)
+    monkeypatch.setattr(wake, "_neighbor", neighbor)
+    assert not (await wake.verify(writer, cert, MAC))[0]
+    assert not (await wake.verify(writer, cert, None, MAC))[0]
+    record, reason = await wake.verify(writer, cert, MAC, MAC)
+    assert record and reason is None
+    with patch.object(wake.socket, "socket") as factory:
+        assert not wake.send(record, cert)
+        assert not wake.send(record, cert, LOCAL_MAC)
+        factory.assert_not_called()
+        factory.return_value.__enter__.return_value.sendto.return_value = 102
+        assert wake.send(record, cert, MAC)
+    neighbor.return_value = "02:00:00:00:00:ef"
+    assert not (await wake.verify(writer, cert, MAC, MAC))[0]
+    neighbor.return_value = MAC
+    assert not (await wake.verify(writer, cert, MAC, LOCAL_MAC))[0]

@@ -187,7 +187,7 @@ def wol(monkeypatch):
     # Use real hub and worker TLS sessions with a synthetic network adapter.
     mac = "02:00:01:02:03:04"
 
-    def inspect(local, peer, identity, advertised):
+    def inspect(local, peer, identity, advertised, pinned):
         if identity is None:
             return mac
         return "verified" if advertised == mac else None
@@ -214,7 +214,7 @@ async def test_auto_wake_joins_requests_and_reports_authenticated_reconnect(
     assert "이미" in await dm(a, "/wake")
     assert "이미" in await dm(a, "/wake mac", 101)
     assert not a.store.state("host:101")
-    wol.assert_called_once_with("verified", tls.read_cert(a.mac.root / "local.crt"))
+    wol.assert_called_once_with("verified", tls.read_cert(a.mac.root / "local.crt"), None)
     # An updated worker with detection disabled clears the previous capability.
     monkeypatch.setattr(wake, "_inspect", lambda *args: None)
     await eventually(lambda: "mac" in a.hub.peers and not a.hub.waking and not a.ui.tasks)
@@ -279,14 +279,27 @@ async def test_dm_workspace_uses_selected_workers_path_and_approval_mode(cluster
         node.fake.capabilities = replace(node.fake.capabilities, approvals=False)
     a.linux.worker.settings = replace(a.linux.worker.settings, yolo=True)
     await dm(a, "/host linux2")
-    assert "무승인 (YOLO)" in await dm(a, "/status")
-    assert "answer test" == await dm(a, "/work notes test")
+    assert "추가 승인 생략 (YOLO)" in await dm(a, "/status")
+    turn = asyncio.create_task(dm(a, "/work notes test"))
+    await eventually(lambda: a.ui.buttons.pending)
+    token = next(iter(a.ui.buttons.pending))
+    assert a.ui.buttons.pending[token].options == {"scoped", "cli", "deny"}
+    event = message("button", 101, 101)
+    event.callback_query = NS(message=event.message, data=token + ":cli", answer=AsyncMock())
+    await a.ui.dispatch(event)
+    assert not turn.done()
+    event.message.chat.id = event.effective_user.id = 100
+    await a.ui.dispatch(event)
+    assert "answer test" == await turn
+    assert a.linux.fake.history[-1][2]["profile"].cli
     assert a.linux.fake.history[-1][2]["profile"].cwd == a.linux.root / "notes"
     await dm(a, "/host mac")
     assert "승인 요청" in await dm(a, "/status")
     task = asyncio.create_task(dm(a, "/work notes test"))
     await eventually(lambda: a.ui.buttons.pending)
     assert str(a.mac.root / "notes") in a.bot.send_message.await_args.kwargs["text"]
+    await a.ui.dispatch(event)
+    assert not task.done()
     await dm(a, "/stop")
     await task
     assert not a.mac.fake.history and not a.ui.buttons.pending and not a.fake.history

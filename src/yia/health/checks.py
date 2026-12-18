@@ -9,12 +9,38 @@ from tempfile import NamedTemporaryFile
 
 import httpx
 
-from yia.core.models import ExecutionProfile, Route, SessionKey
+from yia.core.models import ExecutionProfile, ProviderUnavailable, Route, SessionKey
 
 from .catalog import changes, snapshot
 from .metrics import anomalies
 
 log = logging.getLogger(__name__)
+
+
+def github_error(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in (401, 403, 404):
+            return f"HTTP {status} · 저장소 이름과 YIA_GITHUB_TOKEN 읽기 권한 확인"
+        return f"HTTP {status}"
+    if isinstance(exc, httpx.TimeoutException):
+        return "응답 시간 초과"
+    if isinstance(exc, httpx.HTTPError):
+        return "연결 오류"
+    return "응답 형식 오류"
+
+
+def provider_error(exc):
+    if isinstance(exc, ProviderUnavailable):
+        return {
+            "auth": "구독 로그인 확인 필요",
+            "rate_limit": "사용 한도 초과",
+            "unavailable": "반복 오류로 일시 중지",
+            "disabled": "비활성화됨",
+        }.get(exc.reason, "백엔드 사용 불가")
+    if isinstance(exc, TimeoutError):
+        return "응답 시간 초과"
+    return type(exc).__name__
 
 
 def compare_hosts(directory: Path, host, release, now):
@@ -64,16 +90,44 @@ async def versions():
 class HealthCheck:
     def __init__(self, settings, store, service, notify):
         self.cfg, self.store, self.service, self.notify = settings, store, service, notify
+        self.failures = {}
+        self.previous = {}
+
+    def failure(self, key, message):
+        # Keep only operator-safe messages. A successful check clears the incident.
+        self.failures[key] = message
+        return [] if self.previous.get(key) == message else [message]
 
     def changed(self, key, value):
         before = self.store.state(key)
         self.store.set_state(key, value)
         return before is not None and before != value
 
+    def nightly(self, runs, now):
+        if not isinstance(runs, list):
+            raise ValueError
+        key = "nightly.empty." + self.cfg.repository
+        if runs:
+            since = datetime.fromisoformat(runs[0]["updated_at"])
+            self.store.set_state(key, None)
+        else:
+            # A newly installed workflow may never have run. Start measuring now.
+            first = self.store.state(key)
+            if not first:
+                self.store.set_state(key, now.isoformat())
+                return []
+            since = datetime.fromisoformat(first)
+        if now - since > timedelta(hours=48):
+            return self.failure(
+                "nightly." + self.cfg.repository, "nightly 성공 기록이 48시간 넘게 없어요."
+            )
+        return []
+
     async def github(self, now):
         if not self.cfg.repository:
             return []
         alerts = []
+        errors = {}
         headers = {"Accept": "application/vnd.github+json"}
         if self.cfg.github_token:
             headers["Authorization"] = "Bearer " + self.cfg.github_token
@@ -90,15 +144,13 @@ class HealthCheck:
                         continue
                     payload = response.raise_for_status().json()
                     if label == "nightly":
-                        runs = payload["workflow_runs"]
-                        if not runs or now - datetime.fromisoformat(
-                            runs[0]["updated_at"]
-                        ) > timedelta(hours=48):
-                            alerts.append("nightly 성공 기록이 48시간 넘게 없어요.")
+                        alerts.extend(self.nightly(payload["workflow_runs"], now))
                     if label == "release":
                         tag = payload["tag_name"]
                         if self.changed("latest_release", tag):
                             alerts.append(f"새 릴리스 {tag}")
+                    if label == "issue" and not isinstance(payload, list):
+                        raise ValueError
                     if label == "issue" and payload:
                         number = str(max(row["number"] for row in payload))
                         if self.store.state("last_issue") != number:
@@ -106,8 +158,11 @@ class HealthCheck:
                                 f"https://github.com/{self.cfg.repository}/issues/{number}"
                             )
                             self.store.set_state("last_issue", number)
-                except (httpx.HTTPError, ValueError, KeyError, TypeError):
-                    alerts.append(f"GitHub {label} 점검 실패")
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                    errors.setdefault(github_error(exc), []).append(label)
+        for reason, labels in errors.items():
+            message = f"GitHub {self.cfg.repository} {'·'.join(labels)} 조회 불가 ({reason})"
+            alerts.extend(self.failure("github." + ",".join(labels), message))
         return alerts
 
     async def model_changes(self, name):
@@ -117,8 +172,13 @@ class HealthCheck:
             previous = self.store.state(key)
             alerts = changes(name, json.loads(previous) if previous else None, current)
             self.store.set_state(key, json.dumps(current, sort_keys=True))
+        except ProviderUnavailable as exc:
+            return self.failure(
+                f"provider.{name}",
+                f"{name} 모델 목록 조회 불가 · 카나리 생략 ({provider_error(exc)})",
+            )
         except Exception as exc:
-            return [f"{name} 모델 목록 점검 실패 ({type(exc).__name__})"]
+            return self.failure(key, f"{name} 모델 목록 점검 실패 ({provider_error(exc)})")
         if alerts:
             alerts.append(f"/use {name} 후 /model 로 선택을 확인하세요.")
         return alerts
@@ -147,7 +207,9 @@ class HealthCheck:
             if not await backend.read_only_policy(profile):
                 alerts.append(f"{name} 금지 도구 정책 오류")
         except Exception as exc:
-            alerts.append(f"{name} 카나리 실패 ({type(exc).__name__})")
+            alerts.extend(
+                self.failure(f"canary.{name}", f"{name} 카나리 실패 ({provider_error(exc)})")
+            )
         return alerts
 
     async def check(self, now):
@@ -165,21 +227,31 @@ class HealthCheck:
                 alerts.append(f"{name} 버전 {value}")
         day = now.astimezone(self.cfg.timezone).date().isoformat()
         signature = day + json.dumps(current, sort_keys=True)
-        if self.store.state("daily") != signature:
+        self.previous = json.loads(self.store.state("health.failures") or "{}")
+        daily = self.store.state("daily") != signature
+        if daily:
+            self.failures.clear()
             for name in self.service.registry.providers:
                 alerts.extend(await self.model_changes(name))
-                alerts.extend(await self.canary(name))
+                # Retrying the same failed login would trip the provider circuit breaker.
+                if f"provider.{name}" not in self.failures:
+                    alerts.extend(await self.canary(name))
             alerts.extend(anomalies(self.store, now))
             alerts.extend(await self.github(now))
+            # A failed notification must not trigger another paid turn on every retry.
             self.store.set_state("daily", signature)
         last = self.store.state("last_summary")
         if not last:
             self.store.set_state("last_summary", now.isoformat())
         elif now - datetime.fromisoformat(last) >= timedelta(days=7):
             alerts.append("주간 점검 완료 · " + " / ".join(f"{k} {v}" for k, v in current.items()))
+            failures = self.failures if daily else self.previous
+            alerts.extend(f"미해결 · {m}" for m in failures.values() if m not in alerts)
             self.store.set_state("last_summary", now.isoformat())
         if alerts:
             await self.notify("\n".join(alerts))
+        if daily:
+            self.store.set_state("health.failures", json.dumps(self.failures))
 
     async def run(self, shutdown):
         previous = None

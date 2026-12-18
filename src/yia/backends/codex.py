@@ -104,7 +104,9 @@ class CodexBackend:
             "web_search": profile.web_search,
             "features": {"shell_tool": write, "unified_exec": write, "shell_snapshot": False},
         }
-        if write and profile.dm:
+        if profile.cli:
+            sandbox = Sandbox.full_access
+        elif write and profile.dm:
             # A legacy sandbox override supersedes the named profile, including read restrictions.
             sandbox = None
             config.update(workspace.codex_permissions(profile.cwd))

@@ -49,6 +49,7 @@ async def test_choice_persists_per_conversation_and_provider_including_retry_and
     assert "test-codex" not in await ask(app, "/status")
     assert "claude-sonnet" in await ask(app, "/model sonnet high")
     (app.settings.workspace_dir / "notes").mkdir(parents=True)
+    app.ui.choose = AsyncMock(return_value="scoped")
     await ask(app, "/work notes edit")
     work = claude.history[-1][2]["profile"]
     assert work.ephemeral and (work.model, work.effort) == ("claude-sonnet", "high")
@@ -177,7 +178,7 @@ async def test_claude_catalog_and_yolo_apply_together_on_dm_work(app, yolo):
     backend.start = AsyncMock()
     enable_claude(app, backend)
     app.ui.settings = replace(app.ui.settings, yolo=yolo)
-    app.ui.choose = AsyncMock(return_value="deny")
+    app.ui.choose = AsyncMock(side_effect=["scoped", "deny", "deny"])
     (app.settings.workspace_dir / "notes").mkdir(parents=True)
     await ask(app, "/use claude")
     listing = await ask(app, "/model")
@@ -188,7 +189,9 @@ async def test_claude_catalog_and_yolo_apply_together_on_dm_work(app, yolo):
     assert "적용" in await ask(app, "/model sonnet high")
     client.query.assert_not_awaited()
     status = await ask(app, "/status")
-    assert ("무승인 (YOLO)" if yolo else "승인 요청") in status and "추론 강도 high" in status
+    assert (
+        "추가 승인 생략 (YOLO)" if yolo else "승인 요청"
+    ) in status and "추론 강도 high" in status
     await ask(app, "read")
     chat = factory.call_args.kwargs["options"]
     assert (
@@ -202,7 +205,7 @@ async def test_claude_catalog_and_yolo_apply_together_on_dm_work(app, yolo):
     for tool, data in (("Edit", {"file_path": "app.py"}), ("Bash", {"command": "pytest"})):
         result = await guard({"tool_name": tool, "tool_input": data}, "id", None)
         assert result["hookSpecificOutput"]["permissionDecision"] == ("allow" if yolo else "deny")
-    assert app.ui.choose.await_count == (0 if yolo else 2)
+    assert app.ui.choose.await_count == (1 if yolo else 3)
     for tool, data in (
         ("Edit", {"file_path": "../outside"}),
         ("Edit", {"file_path": ".env"}),

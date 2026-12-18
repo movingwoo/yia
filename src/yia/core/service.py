@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
@@ -195,11 +196,27 @@ class ConversationService:
                         or not events
                         or not profile.approvals
                         or not profile.writable
+                        or profile.cli
                         or not profile.cwd.is_dir()
                         or profile.cwd.resolve() != profile.cwd
                     ):
                         raise Refused("작업이 잠겨 있거나 프로젝트 경로가 변경됐어요.")
-                    if profile.lane == "work" and not backend.capabilities.approvals:
+                    if profile.lane == "work" and profile.dm:
+                        if not profile.ephemeral or route.key.channel != "telegram":
+                            raise Refused("일회성 DM 작업만 실행할 수 있어요.")
+                        directory = profile.cwd.stat()
+                        mode = await events.choose_work_mode()
+                        if mode not in {"scoped", "cli"} or self.paused:
+                            raise Refused("작업이 거부되었거나 승인 시간이 지났어요.")
+                        if (
+                            not profile.cwd.is_dir()
+                            or profile.cwd.resolve() != profile.cwd
+                            or not os.path.samestat(directory, profile.cwd.stat())
+                        ):
+                            raise Refused("승인 대기 중 프로젝트 경로가 변경됐어요.")
+                        # The choice lives only on this ephemeral backend call, never on the route.
+                        profile = replace(profile, cli=mode == "cli")
+                    elif profile.lane == "work" and not backend.capabilities.approvals:
                         choice = await events.request_approval(
                             ApprovalRequest(
                                 f"{route.provider} · 프로젝트 작업",
@@ -212,6 +229,14 @@ class ConversationService:
                         if not profile.cwd.is_dir() or profile.cwd.resolve() != profile.cwd:
                             raise Refused("승인 대기 중 프로젝트 경로가 변경됐어요.")
                     instructions = self.instructions()
+                    if profile.cli:
+                        instructions += (
+                            "\nThe user approved this one task with host filesystem and network "
+                            "access. Use the installed Git and GitHub CLI for requested GitHub work. "
+                            "Preserve unrelated changes. Only push or open a pull request when "
+                            "explicitly requested. Write PR titles and descriptions in English. "
+                            "Never reveal credentials. Report the actual result and PR URL."
+                        )
                     options = dict(developer_instructions=instructions, profile=profile)
                     session = None if profile.ephemeral else self._session(route)
                     if not session:
