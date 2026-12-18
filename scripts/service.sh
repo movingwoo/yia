@@ -1,6 +1,10 @@
 # Shared by the Linux and macOS entry points. Resolve paths from the calling script.
 umask 077
 CDPATH='' cd -P "$(dirname "$0")/../.." || exit 2
+# Releases keep mutable files two levels above app/vX.Y.Z.
+if [ -f release.json ] && [ . -ef ../../current ]; then
+    cd ../.. || exit 2
+fi
 
 fail() {
     echo "$*" >&2
