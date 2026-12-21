@@ -25,8 +25,37 @@ def load(path):
 
 
 build = load(Path("scripts/build_release.py"))
+notes = load(Path("scripts/release_notes.py"))
 manage = load(Path("deploy/release/manage.py"))
 TAG = build.release_tag(ROOT, None)
+
+
+def test_release_notes_for_package_version(tmp_path):
+    result = subprocess.run(
+        [sys.executable, ROOT / "scripts/release_notes.py", TAG],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.startswith("<details>\n<summary>")
+    assert result.stdout.rstrip().endswith("</details>")
+    assert "\n## " not in result.stdout
+
+
+def test_release_notes_preserve_only_the_matching_entry():
+    body = "<details>\n<summary>설치</summary>\n\n- 설치 안내 추가.\n\n</details>"
+    changelog = (
+        "# 변경 내역\n\n## 0.1.10 - 2026-12-22\n\n- Newer.\n\n"
+        f"## 0.1.1 - 2026-12-21\n\n{body}\n\n## 0.1.0 - 2026-12-18\n\n- Older.\n"
+    )
+    assert notes.release_notes(changelog, "v0.1.1") == body
+
+
+@pytest.mark.parametrize("entry", ["", "## 1.0.0\n \n", "## 1.0.0\nOne\n## 1.0.0\nTwo\n"])
+def test_release_notes_reject_missing_empty_or_duplicate_entries(entry):
+    with pytest.raises(ValueError, match="v1.0.0"):
+        notes.release_notes(entry + "## 0.9.0\nOlder\n", "v1.0.0")
 
 
 def test_template_credentials_are_never_packaged(tmp_path, monkeypatch):
@@ -66,6 +95,7 @@ def test_archive_is_reproducible_and_contains_only_distribution_files(tmp_path, 
                 assert member.mode == 0o755
         assert set(tar.getnames()) >= {f"yia/{name}" for name in manage.ENTRYPOINTS}
         assert tar.extractfile(base + "LICENSE").read() == (ROOT / "LICENSE").read_bytes()
+        assert tar.extractfile(base + "CHANGELOG.md").read() == (ROOT / "CHANGELOG.md").read_bytes()
         assert base + "src/yia/storage/001.sql" in tar.getnames()
         assert base + "config/persona.example.md" in tar.getnames()
         assert base + "config/persona.md" not in tar.getnames()

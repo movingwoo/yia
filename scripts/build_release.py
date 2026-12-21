@@ -48,6 +48,7 @@ def payload(root, platform):
         ".env.example",
         "LICENSE",
         "README.md",
+        "CHANGELOG.md",
         "scripts/service.sh",
         "deploy/load-env.sh",
         *(f"config/{name}" for name in CONFIG),

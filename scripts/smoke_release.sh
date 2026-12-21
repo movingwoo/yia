@@ -9,6 +9,7 @@ tar -xzf "$1" -C "$tmp"
     cd "$tmp/yia"
     ./install.sh
     cmp LICENSE current/LICENSE
+    test -s current/CHANGELOG.md
     test -f .env
     test -f config/persona.md
     test -f config/projects.toml
