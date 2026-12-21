@@ -12,7 +12,9 @@ cd yia
 uv sync --locked --python 3.12
 ```
 
-개발과 [로컬 테스트](acceptance.md#로컬-검증)에는 여기까지면 충분합니다. 소스에서 직접 봇을 실행하려면 아래 명령으로 설정 파일을 준비하세요.
+개발과 [로컬 테스트](acceptance.md#로컬-검증)에는 여기까지면 충분합니다. 실행 중인 봇이 있다면 별도 복제본에서 테스트하세요. `uv sync`는 해당 폴더의 가상환경을 변경합니다.
+
+소스에서 직접 봇을 실행하려면 아래 명령으로 설정 파일을 준비하세요.
 
 ```bash
 umask 077
@@ -22,7 +24,7 @@ cp -n config/providers.example.toml config/providers.toml
 cp -n config/projects.example.toml config/projects.toml
 ```
 
-[Telegram 봇 만들기](../README.md#2-telegram-봇-만들기)와 [구독 로그인](operations.md#구독-로그인)을 마친 뒤 `.venv/bin/yia doctor`로 점검합니다. 터미널에서 `uv run --frozen --env-file .env yia run`으로 실행합니다. 백그라운드 실행은 [운영 안내](operations.md#실행과-종료)를 참고하세요.
+[Telegram 봇 만들기](../README.md#2-telegram-봇-만들기)와 [구독 로그인](operations.md#구독-로그인)을 마친 뒤 `.venv/bin/yia doctor`로 점검합니다. 소스 설치에서는 `.venv/` 안의 번들 CLI로 로그인하세요. 터미널에서 `uv run --frozen --env-file .env yia run`으로 실행합니다. 백그라운드 실행은 [운영 안내](operations.md#실행과-종료)를 참고하세요.
 
 ## 배포판 구성
 
@@ -34,29 +36,44 @@ cp -n config/projects.example.toml config/projects.toml
 
 ## 발행 전 검증
 
-`pyproject.toml`의 `project.version`을 정식 버전 `X.Y.Z`로 지정하고 `uv lock`으로 프로젝트 버전을 맞춥니다. 변경 사항과 `uv.lock`을 함께 검토하고 [로컬 검증](acceptance.md#로컬-검증)을 실행하세요.
+먼저 `git fetch origin --tags`와 `git tag --list 'v*' --sort=-version:refname`으로 기존 태그를 확인하세요. `pyproject.toml`의 `project.version`을 직전 정식 릴리스보다 높은 새 버전 `X.Y.Z`로 지정하고 `uv lock`으로 잠금 파일을 갱신합니다. `./update.sh`는 설치한 버전보다 높은 정식 버전만 받습니다.
+
+변경 사항과 `uv.lock`을 함께 검토하고 [로컬 검증](acceptance.md#로컬-검증)을 실행하세요. README의 설치 명령과 `doc/`의 링크도 확인하세요. 문서를 추가했다면 `scripts/build_release.py`의 `DOCS` 목록에 포함해야 배포판에서도 열립니다.
 
 공개 전 `git status --short`로 커밋할 파일을 확인하세요. `git ls-files --cached --ignored --exclude-standard`에 파일이 표시되면 이미 추적 중인 파일이 현재 제외 규칙과 겹친다는 뜻입니다. `.gitignore`는 이전 커밋에 들어간 파일을 지우지 않으므로 공개할 이력도 확인하세요. 배포판은 별도로 `scripts/build_release.py`에서 지정한 파일만 포함합니다.
 
 ```bash
-tag="v$(uv version --short --frozen)"
-uv run --frozen python scripts/build_release.py --tag "$tag"
-case "$(uname -s)" in
-  Linux) scripts/smoke_release.sh "dist/yia-$tag-linux.tar.gz" ;;
-  Darwin) scripts/smoke_release.sh "dist/yia-$tag-macos.tar.gz" ;;
-esac
+(
+  set -eu
+  tag="v$(uv version --short --frozen)"
+  uv run --frozen python scripts/build_release.py --tag "$tag"
+  case "$(uname -s)" in
+    Linux)  (cd dist && sha256sum -c SHA256SUMS)
+            scripts/smoke_release.sh "dist/yia-$tag-linux.tar.gz" ;;
+    Darwin) (cd dist && shasum -a 256 -c SHA256SUMS)
+            scripts/smoke_release.sh "dist/yia-$tag-macos.tar.gz" ;;
+  esac
+)
 ```
 
-이 검증은 임시 폴더에서 설치, 설정 생성, 워커 등록 정보 복원, `doctor --skip-login`의 인증서 누락 감지, 라이선스 파일과 패키지 메타데이터, 번들 CLI, SQL 파일, 정지 상태를 확인합니다. Telegram 연결, 구독 요청, 자동 시작 서비스 등록은 수행하지 않습니다.
+두 운영체제의 압축파일과 `dist/SHA256SUMS`를 만들고 두 파일의 체크섬을 확인합니다. `scripts/smoke_release.sh`는 현재 운영체제용 파일을 임시 폴더에 설치하고 설정 생성과 보존, 워커 등록 정보 복원, `doctor --skip-login`의 인증서 누락 감지, 라이선스와 패키지 메타데이터, 번들 CLI, SQL 파일, 정지 상태를 확인합니다. Telegram 연결, 구독 요청, 자동 시작 서비스 등록은 수행하지 않습니다.
 
 ## 태그로 발행
 
-PR 병합 시 CI가 실행됩니다. Ubuntu와 macOS 검증이 모두 성공했는지 확인하세요. 아래 예시는 원격 `main`의 최신 커밋에 태그를 붙입니다. 먼저 `git fetch origin main`과 `git log -1 --oneline origin/main`으로 발행할 커밋을 확인하고 같은 커밋의 깨끗한 작업 폴더에서 실행하세요. 태그를 푸시하면 발행 절차가 시작됩니다.
+PR 병합 후 `git fetch origin main --tags`와 `git log -1 --oneline origin/main`으로 발행할 커밋을 확인하세요. 해당 커밋의 Ubuntu와 macOS CI가 모두 성공했는지 확인합니다. Release 워크플로는 새 `v*` 태그가 가리키는 커밋이 `main` 이력에 포함돼야 진행됩니다.
+
+**아래 명령은 태그를 푸시해 실제 발행을 시작합니다.** 이 예시는 깨끗한 작업 폴더에서 검증한 커밋이 `origin/main`의 최신 커밋과 같을 때만 실행합니다. 같은 태그가 이미 있으면 태그를 옮기거나 덮어쓰지 말고 버전을 다시 확인하세요.
 
 ```bash
-tag="v$(uv version --short --frozen)"
-git tag -a "$tag" -m "YIA $tag" origin/main
-git push origin "$tag"
+(
+  set -eu
+  test -z "$(git status --porcelain)"
+  test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+  uv lock --check
+  tag="v$(uv version --short --frozen)"
+  git tag -a "$tag" -m "YIA $tag" HEAD
+  git push origin "refs/tags/$tag"
+)
 ```
 
 [Release 워크플로](https://github.com/movingwoo/yia/actions/workflows/release.yml)는 태그가 패키지 버전과 맞는지 검사하고 Linux와 macOS에서 테스트, 패키징, 설치 검증을 수행합니다. 두 작업이 성공하면 검증한 두 압축파일과 `SHA256SUMS`를 같은 [GitHub Release](https://github.com/movingwoo/yia/releases)에 발행합니다. 발행 작업에만 저장소 쓰기 권한을 줍니다. 실패하면 Actions 로그와 미완성 초안 여부를 확인하세요. 이미 발행한 버전을 수정할 때는 새 버전으로 발행하세요.
