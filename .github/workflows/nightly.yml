@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: yia-nightly-${{ github.ref }}
 jobs:
   contract:
     runs-on: ubuntu-latest
@@ -48,24 +50,25 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: .watch
-          key: yia-docs-${{ github.run_id }}
-          restore-keys: yia-docs-
+          key: yia-docs-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: yia-docs-v2-
       - run: python3 scripts/watch.py
       - id: result
         run: if test -s report.txt; then echo changed=true >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@v7
+        if: steps.result.outputs.changed == 'true'
         with:
           name: report
           path: report.txt
-          if-no-files-found: ignore
+          if-no-files-found: error
       - uses: actions/cache/save@v6
         with:
           path: .watch
-          key: yia-docs-${{ github.run_id }}
+          key: yia-docs-v2-${{ github.run_id }}-${{ github.run_attempt }}
   issue:
     if: >-
-      always() && github.ref_name == github.event.repository.default_branch &&
-      (needs.contract.result != 'success' || needs.watch.result != 'success' ||
+      !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (needs.contract.result == 'failure' || needs.watch.result == 'failure' ||
        needs.contract.outputs.models_changed == 'true' || needs.watch.outputs.changed == 'true')
     needs: [contract, watch]
     runs-on: ubuntu-latest
@@ -89,10 +92,22 @@ jobs:
           CONTRACT: ${{ needs.contract.result }}
           WATCH: ${{ needs.watch.result }}
         run: |
-          echo "SDK $CONTRACT, docs $WATCH. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > body.txt
-          if test -f models/report.txt; then cat models/report.txt >> body.txt; fi
-          if test -f report.txt; then cat report.txt >> body.txt; fi
-          title="YIA nightly"
-          if grep -q '^PRIORITY' body.txt || test "$CONTRACT" != success; then title="[우선 확인] $title"; fi
+          echo "SDK $CONTRACT, docs $WATCH." > summary.txt
+          if test -f models/report.txt; then cat models/report.txt >> summary.txt; fi
+          if test -f report.txt; then cat report.txt >> summary.txt; fi
+
+          # Compare the findings, excluding the unique Actions run URL.
+          digest=$(sha256sum summary.txt | cut -d ' ' -f 1)
+          marker="<!-- yia-nightly:$digest -->"
+          gh api --paginate "repos/$GH_REPO/issues?state=open&labels=yia-nightly&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '.[] | select(.pull_request == null) | (.body // "") | split("\n")[0]' > markers.txt
+          if grep -Fxq "$marker" markers.txt; then
+            echo "An open issue already covers these findings."
+            exit 0
+          fi
+
+          echo "$marker" > body.txt
+          cat summary.txt >> body.txt
+          printf '\n\n%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> body.txt
           gh label create yia-nightly --color 'CF563A' --force
-          gh issue create --label yia-nightly --title "$title" --body-file body.txt
+          gh issue create --label yia-nightly --title "[우선 확인] YIA nightly" --body-file body.txt
