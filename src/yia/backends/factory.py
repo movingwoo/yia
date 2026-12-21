@@ -1,10 +1,17 @@
 import asyncio
+import os
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
 
 from yia.core.models import ProviderUnavailable
 from yia.core.ports import BrainBackend
+
+
+def prepare_model_environment():
+    for name in ("TELEGRAM_BOT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "YIA_GITHUB_TOKEN"):
+        os.environ.pop(name, None)
+    os.environ["DISABLE_AUTOUPDATER"] = "1"
 
 
 class BackendRegistry:

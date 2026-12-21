@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .settings import WORKER_FIELDS, WORKER_PROFILE
+from .settings import WORKER_FIELDS, WORKER_PROFILE, with_worker_profile
 
 TEMPLATE = Path(".env.example")
 LOCAL = Path(".env")
@@ -45,6 +45,14 @@ def local_info():
     return info
 
 
+def read_local():
+    info = local_info()
+    if info is None:
+        return None, ""
+    with os.fdopen(os.open(LOCAL, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
+        return info, file.read().decode("utf-8")
+
+
 def revision(info):
     # Reading a file can change its access time without changing its contents.
     return info and (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
@@ -66,7 +74,7 @@ def write_private(path, content, previous=None):
             tmp.unlink(missing_ok=True)
 
 
-def merge(template, local, defaults, use_default, worker):
+def merge(template, local, defaults, use_default, worker, *, restore_worker=False):
     """Keep the original lines, including empty values and local comments."""
     values = parse(local, LOCAL)
     renamed = {}
@@ -90,20 +98,20 @@ def merge(template, local, defaults, use_default, worker):
     mode = (
         defaults.get("YIA_MODE") if "YIA_MODE" in use_default else values.get("YIA_MODE", "worker")
     )
-    if worker and mode == "worker":
+    if worker and (mode == "worker" or restore_worker):
         # Blank settings allow the existing worker profile to supply its own values.
         defaults = defaults.copy()
         for key in WORKER_FIELDS & defaults.keys():
             if key not in use_default:
                 defaults[key] = ""
-        if "YIA_MODE" in defaults and "YIA_MODE" not in values:
+        if "YIA_MODE" in defaults and (restore_worker or "YIA_MODE" not in values):
             defaults["YIA_MODE"] = "worker"
 
     added = [key for key in defaults if key not in values]
     reset = [
         key
         for key in defaults
-        if key in use_default and key in values and values[key] != defaults[key]
+        if (key in use_default or restore_worker) and key in values and values[key] != defaults[key]
     ]
     lines = local.split("\n") if local else []
     for i, line in enumerate(lines):
@@ -134,16 +142,12 @@ def sync(*, check=False, use_default=(), startup=False):
     check = check or startup
     if startup and not TEMPLATE.exists():
         return 0
-    info = local_info()
+    info, local = read_local()
     worker = WORKER_PROFILE.is_file()
     if info is None and (worker or (startup and os.getenv("TELEGRAM_ALLOWED_USER_IDS"))):
         if not startup:
             print("등록된 워커의 .env 없는 구성을 유지합니다.")
         return 0
-    local = ""
-    if info:
-        with os.fdopen(os.open(LOCAL, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
-            local = file.read().decode("utf-8")
     template = TEMPLATE.read_text(encoding="utf-8")
     defaults = parse(template, TEMPLATE)
     if not defaults:
@@ -159,8 +163,24 @@ def sync(*, check=False, use_default=(), startup=False):
     if not isinstance(previous, dict) or not all(KEY.fullmatch(key) for key in previous):
         previous = {}
     newline = "\r\n" if "\r\n" in local else "\n"
+    normalized = local.replace("\r\n", "\n")
+    # install.sh can create a blank standalone .env before the operator restores data/tls.
+    # Only adopt a registered worker when the *entire* file is still the shipped example.
+    restore_worker = (
+        worker
+        and not use_default
+        and normalized == template
+        and defaults.get("YIA_MODE") == "standalone"
+        and not defaults.get("TELEGRAM_BOT_TOKEN")
+        and not defaults.get("TELEGRAM_ALLOWED_USER_IDS")
+    )
+    if restore_worker:
+        try:
+            with_worker_profile({})
+        except (ValueError, OSError, RecursionError):
+            raise ConfigError("data/tls/worker.json 등록 정보를 확인하세요.") from None
     content, added, renamed, reset, extra = merge(
-        template, local.replace("\r\n", "\n"), defaults, use_default, worker
+        template, normalized, defaults, use_default, worker, restore_worker=restore_worker
     )
     content = content.replace("\n", newline)
     permissions = info is not None and stat.S_IMODE(info.st_mode) != 0o600
@@ -182,7 +202,7 @@ def sync(*, check=False, use_default=(), startup=False):
         ("신규 예시 항목 (로컬 유지)", sorted(adopted) if previous else []),
         ("이름 변경", [f"{old}에서 {new}로" for old, new in renamed.items()]),
         ("기본값 변경 감지", changed),
-        ("기본값 적용", reset),
+        ("워커 등록 설정 복구" if restore_worker else "기본값 적용", reset),
         ("예시에서 삭제됨 (로컬 유지)", sorted(previous.keys() - hashes.keys() - renamed.keys())),
         ("로컬 전용 항목 유지", sorted(extra - previous.keys()) if not startup else []),
     ):
@@ -218,15 +238,19 @@ def run(*, check=False, use_default=(), startup=False):
     return 2
 
 
+def missing_required(env):
+    required = ["TELEGRAM_ALLOWED_USER_IDS"]
+    if env.get("YIA_MODE") != "worker":
+        required.append("TELEGRAM_BOT_TOKEN")
+    return [key for key in required if not env.get(key, "").strip()]
+
+
 def check_startup():
     """Report drift without changing files or overriding the service environment."""
     run(startup=True)
     mode = os.getenv("YIA_MODE")
     if mode in (None, "worker") and WORKER_PROFILE.is_file():
         return
-    required = ["TELEGRAM_ALLOWED_USER_IDS"]
-    if mode != "worker":
-        required.append("TELEGRAM_BOT_TOKEN")
-    missing = [key for key in required if not os.getenv(key, "").strip()]
+    missing = missing_required(os.environ)
     if missing:
         print("기동 환경에서 필수 설정 누락 · " + ", ".join(missing), file=sys.stderr)

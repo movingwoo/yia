@@ -88,7 +88,8 @@ async def test_help_topics_examples_and_fallback(app):
     assert "/remind 18:00" in jobs and "/job rm morning" in jobs
     assert (await ask(app, "/help 예약"))["text"] == jobs
     assert (await ask(app, "/help /remind"))["text"] == jobs
-    assert "/host " in (await ask(app, "/help host"))["text"]
+    host = (await ask(app, "/help host"))["text"]
+    assert "/host " in host and ".venv/bin/yia doctor" in host and "/doctor" not in host
     assert "/wake linux1" in (await ask(app, "/help wake"))["text"]
     assert "/remember " in (await ask(app, "/help memory"))["text"]
     assert {"/clean", "/clean 7"} <= snippets(await ask(app, "/help clean"))

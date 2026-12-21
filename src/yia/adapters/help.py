@@ -107,6 +107,7 @@ def help_page(topic, *, username, group, can_pair, auto=False):
                 "/status로 경로와 승인 설정을 확인하세요. " + note
             )
         if key == "host":
+            note += "\n설치 상태는 해당 서버의 설치 폴더에서 .venv/bin/yia doctor로 점검하세요."
             if auto:
                 note += "\n먼저 합류한 기기가 마스터예요. 장애가 나면 /hosts에 표시된 슬레이브 순서대로 승계해요."
             elif can_pair:

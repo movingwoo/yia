@@ -44,6 +44,20 @@ def worker_environment(env, profile):
     return result
 
 
+def with_worker_profile(env):
+    if env.get("YIA_MODE", "worker") == "worker" and WORKER_PROFILE.exists():
+        return worker_environment(env, json.loads(WORKER_PROFILE.read_text()))
+    return env
+
+
+def blocked_api_keys(env):
+    return BAD_KEYS.intersection(env) | {
+        key
+        for key in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+        if env.get(key) in ("1", "true")
+    }
+
+
 def peer_addresses(value, default_port):
     peers = []
     for entry in value.split(","):
@@ -195,13 +209,8 @@ class Settings:
     @classmethod
     def load(cls, env=None):
         if env is None:
-            env = os.environ
-            if env.get("YIA_MODE", "worker") == "worker" and WORKER_PROFILE.exists():
-                env = worker_environment(env, json.loads(WORKER_PROFILE.read_text()))
-        if BAD_KEYS.intersection(env) or any(
-            env.get("CLAUDE_CODE_USE_" + p) in ("1", "true")
-            for p in ("BEDROCK", "VERTEX", "FOUNDRY")
-        ):
+            env = with_worker_profile(os.environ)
+        if blocked_api_keys(env):
             raise ValueError("API 인증 환경변수 감지")
         mode = env.get("YIA_MODE", "standalone")
         default_address = "0.0.0.0" if mode == "auto" else "127.0.0.1"
