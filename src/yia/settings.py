@@ -44,6 +44,57 @@ def worker_environment(env, profile):
     return result
 
 
+def with_worker_profile(env):
+    if env.get("YIA_MODE", "worker") == "worker" and WORKER_PROFILE.exists():
+        return worker_environment(env, json.loads(WORKER_PROFILE.read_text()))
+    return env
+
+
+def host_settings(env):
+    host = env.get("YIA_HOST_NAME", "linux")
+    default_address = "0.0.0.0" if env.get("YIA_MODE") == "auto" else "127.0.0.1"
+    address = (env.get("YIA_HUB_ADDRESS") or default_address).strip()
+    port = int(env.get("YIA_HUB_PORT") or "9743")
+    if not HOST_NAME.fullmatch(host) or not address or not 1 <= port <= 65535:
+        raise ValueError("서버 이름과 허브 주소, 포트 설정 오류")
+    return host, address, port
+
+
+def telegram_policy(env):
+    users = frozenset(int(i) for i in env["TELEGRAM_ALLOWED_USER_IDS"].split(","))
+    notify = env.get("YIA_NOTIFY_TARGET") or str(min(users))
+    group = int(env.get("YIA_GROUP_ID") or "0")
+    general = int(env.get("YIA_GENERAL_TOPIC_ID") or "0")
+    if (
+        min(users) < 1
+        or group > 0
+        or general not in {0, 1}
+        or not re.fullmatch(r"-?\d+(?::\d+)?", notify)
+        or (not notify.startswith("-") and int(notify.split(":")[0]) not in users)
+        or (notify.startswith("-") and int(notify.split(":")[0]) != group)
+    ):
+        raise ValueError("Telegram 접근 설정 또는 알림 대상 오류")
+    return users, group, general, notify
+
+
+def validate_worker_profile():
+    """Check the restored registration in isolation, before applying local overrides."""
+    profile = with_worker_profile({})
+    # A registered endpoint must not fall back to standalone loopback defaults.
+    if not profile.get("YIA_HUB_ADDRESS") or not profile.get("YIA_HUB_PORT"):
+        raise ValueError("워커의 허브 주소 또는 포트 누락")
+    host_settings(profile)
+    telegram_policy(profile)
+
+
+def blocked_api_keys(env):
+    return BAD_KEYS.intersection(env) | {
+        key
+        for key in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+        if env.get(key) in ("1", "true")
+    }
+
+
 def peer_addresses(value, default_port):
     peers = []
     for entry in value.split(","):
@@ -195,40 +246,29 @@ class Settings:
     @classmethod
     def load(cls, env=None):
         if env is None:
-            env = os.environ
-            if env.get("YIA_MODE", "worker") == "worker" and WORKER_PROFILE.exists():
-                env = worker_environment(env, json.loads(WORKER_PROFILE.read_text()))
-        if BAD_KEYS.intersection(env) or any(
-            env.get("CLAUDE_CODE_USE_" + p) in ("1", "true")
-            for p in ("BEDROCK", "VERTEX", "FOUNDRY")
-        ):
+            env = with_worker_profile(os.environ)
+        if blocked_api_keys(env):
             raise ValueError("API 인증 환경변수 감지")
         mode = env.get("YIA_MODE", "standalone")
-        default_address = "0.0.0.0" if mode == "auto" else "127.0.0.1"
-        hub_address = (env.get("YIA_HUB_ADDRESS") or default_address).strip()
-        hub_port = int(env.get("YIA_HUB_PORT") or "9743")
+        host, hub_address, hub_port = host_settings(env)
         peers = ()
         if mode == "auto":
             IPv4Address(hub_address)
             peers = peer_addresses(env.get("YIA_PEERS", ""), hub_port)
         token = "" if mode == "worker" else env["TELEGRAM_BOT_TOKEN"].strip()
-        users = frozenset(int(i) for i in env["TELEGRAM_ALLOWED_USER_IDS"].split(","))
+        users, group, general, notify = telegram_policy(env)
         owner = int(env.get("YIA_PAIR_OWNER_ID") or 0) or None
         threshold = float(env.get("YIA_COMPACT_THRESHOLD", "0.75"))
         timeout = int(env.get("YIA_APPROVAL_TIMEOUT_SECONDS", "600"))
         web = env.get("YIA_WEB_SEARCH", "live")
-        host, identity = env.get("YIA_HOST_NAME", "linux"), env.get("YIA_IDENTITY", "owner")
+        identity = env.get("YIA_IDENTITY", "owner")
         if (
             mode not in {"standalone", "hub", "worker", "auto"}
-            or not hub_address
-            or not 1 <= hub_port <= 65535
             or (mode != "worker" and ":" not in token)
-            or min(users) < 1
             or (owner is not None and owner not in users)
             or not identity.strip()
             or not 0 < threshold <= 1
             or not 1 <= timeout <= 3600
-            or not HOST_NAME.fullmatch(host)
             or web not in {"live", "cached", "disabled", "indexed"}
         ):
             raise ValueError("환경 설정 오류")
@@ -252,21 +292,10 @@ class Settings:
             raise ValueError("일반 채팅 작업 경로는 전용 폴더를 지정하세요.")
         if workspace_dir.exists() and not workspace_dir.is_dir():
             raise ValueError("일반 채팅 작업 경로가 폴더가 아닙니다.")
-        notify = env.get("YIA_NOTIFY_TARGET") or str(min(users))
-        group = int(env.get("YIA_GROUP_ID") or "0")
-        general = int(env.get("YIA_GENERAL_TOPIC_ID") or "0")
         grace = int(env.get("YIA_JOB_GRACE_MINUTES", "30"))
         repository = env.get("YIA_GITHUB_REPOSITORY", "")
-        if (
-            not re.fullmatch(r"-?\d+(?::\d+)?", notify)
-            or (not notify.startswith("-") and int(notify.split(":")[0]) not in users)
-            or (repository and not re.fullmatch(r"[\w.-]+/[\w.-]+", repository))
-            or group > 0
-            or grace < 0
-            or general not in {0, 1}
-            or (notify.startswith("-") and int(notify.split(":")[0]) != group)
-        ):
-            raise ValueError("알림 대상 또는 저장소 오류")
+        if grace < 0 or (repository and not re.fullmatch(r"[\w.-]+/[\w.-]+", repository)):
+            raise ValueError("예약 유예 시간 또는 저장소 오류")
         return cls(
             token,
             users,

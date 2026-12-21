@@ -10,8 +10,12 @@ load_yia_env() {
     cr=$(printf '\r')
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%"$cr"}
-        case "$line" in
+        # Ignore indentation only when identifying blank lines and comments.
+        indent=${line%%[![:space:]]*}
+        case "${line#"$indent"}" in
             ''|'#'*) continue ;;
+        esac
+        case "$line" in
             TELEGRAM_*=*|YIA_*=*|DISABLE_AUTOUPDATER=*|CLAUDE_CODE_OAUTH_TOKEN=*)
                 case "${line%%=*}" in
                     *[!a-zA-Z0-9_]*) echo "Invalid .env key" >&2; return 1 ;;

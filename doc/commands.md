@@ -4,6 +4,8 @@
 
 그룹에서는 `/help@yia_linux_bot`, `/bind@yia_linux_bot notes-app`처럼 명령어 뒤에 실제 봇 이름을 붙입니다.
 
+서버에 문제가 있으면 `/hosts`로 연결 상태를 확인하세요. [설치 상태 점검](operations.md#설치-상태-점검)은 해당 서버의 터미널에서 `.venv/bin/yia doctor`로 실행합니다.
+
 ## 개인 채팅에서 코드 작업 요청하기
 
 DM에서 `/host`와 `/status`로 현재 서버와 작업 경로를 확인하세요. [작업 폴더](operations.md#dm에서-소스-확인과-수정)에 `notes-app`이 있다면 다음처럼 요청할 수 있습니다. DM 작업에는 그룹이나 프로젝트 사전 등록이 필요 없습니다.

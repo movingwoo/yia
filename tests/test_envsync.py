@@ -1,6 +1,7 @@
 """Use disposable checkouts only. No developer credentials are needed."""
 
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 
 from yia import cli, envsync
 from yia.envsync import BASELINE, LOCAL, TEMPLATE
-from yia.settings import WORKER_PROFILE
+from yia.settings import WORKER_FIELDS, WORKER_PROFILE, Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -156,6 +157,107 @@ def test_worker_without_env_or_with_partial_overrides_keeps_profile():
         LOCAL.read_text()
         == "YIA_WORKSPACE_DIR=/work\nYIA_MODE=worker\nYIA_HOST_NAME=\nYIA_HUB_PORT=\n"
     )
+
+
+@pytest.fixture
+def restored_worker(app):
+    TEMPLATE.write_bytes((ROOT / TEMPLATE).read_bytes())
+    for name in ("providers", "projects"):
+        Path(f"config/{name}.toml").write_bytes((ROOT / f"config/{name}.example.toml").read_bytes())
+    assert envsync.run() == 0
+    profile = dict(
+        YIA_HOST_NAME="restored",
+        YIA_HUB_ADDRESS="hub.invalid",
+        YIA_HUB_PORT="9876",
+        TELEGRAM_ALLOWED_USER_IDS="12345",
+        YIA_GROUP_ID="-222",
+        YIA_GENERAL_TOPIC_ID="1",
+        YIA_NOTIFY_TARGET="-222:3",
+    )
+    WORKER_PROFILE.parent.mkdir(parents=True)
+    WORKER_PROFILE.write_text(json.dumps(profile))
+    return profile
+
+
+def test_restoring_registered_worker_after_fresh_install(restored_worker, monkeypatch, capsys):
+    original = LOCAL.read_bytes()
+    assert envsync.run(check=True) == envsync.run(startup=True) == 1
+    assert LOCAL.read_bytes() == original
+    assert envsync.run() == 0
+    values = envsync.parse(LOCAL.read_text(), LOCAL)
+    assert values["YIA_MODE"] == "worker"
+    assert all(values[key] == "" for key in WORKER_FIELDS)
+    assert envsync.run(check=True) == 0
+    out, err = capsys.readouterr()
+    for private in ("restored", "hub.invalid", "12345"):
+        assert private not in out + err + LOCAL.read_text() + BASELINE.read_text()
+    monkeypatch.setattr(os, "environ", values)
+    cfg = Settings.load()
+    assert (cfg.mode, cfg.host, cfg.hub_address, cfg.hub_port) == (
+        "worker",
+        "restored",
+        "hub.invalid",
+        9876,
+    )
+    assert cfg.users == {12345} and cfg.notify == "-222:3" and not cfg.token
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("YIA_HOST_NAME", "Bad Host"),
+        ("YIA_HUB_ADDRESS", ""),
+        ("YIA_HUB_ADDRESS", "  "),
+        ("YIA_HUB_PORT", ""),
+        ("YIA_HUB_PORT", "invalid"),
+        ("YIA_HUB_PORT", "65536"),
+        ("TELEGRAM_ALLOWED_USER_IDS", "12345,0"),
+        ("TELEGRAM_ALLOWED_USER_IDS", "invalid"),
+        ("YIA_GROUP_ID", "222"),
+        ("YIA_GENERAL_TOPIC_ID", "2"),
+        ("YIA_NOTIFY_TARGET", "-333:3"),
+        ("YIA_NOTIFY_TARGET", "99999"),
+    ],
+)
+def test_invalid_worker_values_do_not_change_settings(restored_worker, key, value, capsys):
+    WORKER_PROFILE.write_text(json.dumps({**restored_worker, key: value}))
+    BASELINE.write_text("{}")
+    before = {p: (p.stat().st_ino, p.read_bytes()) for p in (LOCAL, BASELINE, WORKER_PROFILE)}
+    capsys.readouterr()
+    for check in (True, False):
+        assert envsync.run(check=check) == 2
+        assert {p: (p.stat().st_ino, p.read_bytes()) for p in before} == before
+    out, err = capsys.readouterr()
+    assert "worker.json" in err
+    assert all(private not in out + err for private in ("invalid", "12345", "Bad Host", "-333"))
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "YIA_MODE=standalone\nYIA_HOST_NAME=linux\n# local\n",
+        "YIA_MODE=auto\nYIA_HOST_NAME=linux\n",
+        "YIA_MODE=standalone\nYIA_HOST_NAME=custom\n",
+    ],
+)
+def test_restoring_worker_never_overrides_edited_local_settings(original):
+    TEMPLATE.write_text("YIA_MODE=standalone\nYIA_HOST_NAME=linux\n")
+    LOCAL.write_text(original)
+    WORKER_PROFILE.parent.mkdir(parents=True)
+    WORKER_PROFILE.write_text("{}")
+    assert envsync.run() == 0
+    assert LOCAL.read_text() == original
+
+
+def test_invalid_restored_profile_leaves_fresh_template_untouched(capsys):
+    TEMPLATE.write_text("YIA_MODE=standalone\nYIA_HOST_NAME=linux\n")
+    assert envsync.run() == 0
+    WORKER_PROFILE.parent.mkdir(parents=True)
+    WORKER_PROFILE.write_text('{"private":"hidden"}')
+    assert envsync.run() == 2
+    assert LOCAL.read_bytes() == TEMPLATE.read_bytes()
+    err = capsys.readouterr().err
+    assert "worker.json" in err and "hidden" not in err
 
 
 @pytest.mark.parametrize("action", ["start", "run"])

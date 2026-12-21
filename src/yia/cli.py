@@ -11,7 +11,7 @@ from telegram.error import InvalidToken
 
 from . import envsync, lifecycle
 from .adapters.telegram import TelegramAdapter
-from .backends.factory import build_registry
+from .backends.factory import build_registry, prepare_model_environment
 from .cluster import tls
 from .cluster.discovery import ConfigurationError
 from .cluster.failover import Failover
@@ -83,6 +83,8 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     for name in ("start", "stop", "status", "run", "init-tls", "join"):
         actions.add_parser(name)
+    doctor = actions.add_parser("doctor", help="설정, 경로, 자동 시작과 구독 로그인 점검")
+    doctor.add_argument("--skip-login", action="store_true", help="구독 로그인 조회 생략")
     sync = actions.add_parser("sync-env", help=".env.example 기준으로 로컬 설정 동기화")
     sync.add_argument("--check", action="store_true", help="파일을 변경하지 않고 점검")
     sync.add_argument(
@@ -94,6 +96,10 @@ def main():
     )
     args = parser.parse_args()
     action = args.action
+    if action == "doctor":
+        from .doctor import diagnose
+
+        return diagnose(skip_login=args.skip_login)
     if action == "sync-env":
         return envsync.run(check=args.check, use_default=args.use_default)
     if action == "join":
@@ -129,9 +135,7 @@ def main():
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
     for library in ("httpx", "httpcore", "telegram", "openai_codex", "claude_agent_sdk"):
         logging.getLogger(library).setLevel(logging.CRITICAL)
-    for name in ("TELEGRAM_BOT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "YIA_GITHUB_TOKEN"):
-        os.environ.pop(name, None)
-    os.environ["DISABLE_AUTOUPDATER"] = "1"
+    prepare_model_environment()
     os.environ["PTB_TIMEDELTA"] = "1"
     lock = lifecycle.inherit_or_acquire()
     if not lock:

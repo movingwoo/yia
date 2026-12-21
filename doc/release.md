@@ -1,6 +1,6 @@
 # 소스 설치와 릴리스 발행
 
-지원 환경은 Linux(glibc, x86_64 또는 ARM64)와 macOS(Apple Silicon, arm64)입니다. 일반 사용자는 [배포판 안내](../README.md)와 [설치 준비 사항](operations.md#공통-준비)을 확인하세요. 첫 릴리스가 공개되기 전에는 아래 소스 설치 방법을 사용합니다.
+지원 환경은 Linux(glibc, x86_64 또는 ARM64)와 macOS(Apple Silicon, arm64)입니다. 봇을 운영하려면 [릴리스 설치 안내](../README.md) 또는 [소스 설치에서 릴리스로 전환](operations.md#소스-설치에서-릴리스로-전환)을 참고하세요.
 
 ## 소스 설치
 
@@ -10,6 +10,11 @@ Git과 [uv](https://docs.astral.sh/uv/getting-started/installation/)를 준비�
 git clone https://github.com/movingwoo/yia.git
 cd yia
 uv sync --locked --python 3.12
+```
+
+개발과 [로컬 테스트](acceptance.md#로컬-검증)에는 여기까지면 충분합니다. 소스에서 직접 봇을 실행하려면 아래 명령으로 설정 파일을 준비하세요.
+
+```bash
 umask 077
 .venv/bin/yia sync-env
 cp -n config/persona.example.md config/persona.md
@@ -17,7 +22,7 @@ cp -n config/providers.example.toml config/providers.toml
 cp -n config/projects.example.toml config/projects.toml
 ```
 
-[Telegram 봇 만들기](../README.md#2-telegram-봇-만들기)와 [구독 로그인](operations.md#구독-로그인)을 마친 뒤 `uv run --frozen --env-file .env yia run`으로 실행합니다. 백그라운드 실행은 [운영 안내](operations.md#실행과-종료)를 참고하세요.
+[Telegram 봇 만들기](../README.md#2-telegram-봇-만들기)와 [구독 로그인](operations.md#구독-로그인)을 마친 뒤 `.venv/bin/yia doctor`로 점검합니다. 터미널에서 `uv run --frozen --env-file .env yia run`으로 실행합니다. 백그라운드 실행은 [운영 안내](operations.md#실행과-종료)를 참고하세요.
 
 ## 배포판 구성
 
@@ -34,20 +39,22 @@ cp -n config/projects.example.toml config/projects.toml
 공개 전 `git status --short`로 커밋할 파일을 확인하세요. `git ls-files --cached --ignored --exclude-standard`에 파일이 표시되면 이미 추적 중인 파일이 현재 제외 규칙과 겹친다는 뜻입니다. `.gitignore`는 이전 커밋에 들어간 파일을 지우지 않으므로 공개할 이력도 확인하세요. 배포판은 별도로 `scripts/build_release.py`에서 지정한 파일만 포함합니다.
 
 ```bash
-uv run --frozen python scripts/build_release.py
-# 아래 예시의 버전을 실제 버전으로 바꾸고 현재 OS에 맞는 한 줄을 실행합니다.
-scripts/smoke_release.sh dist/yia-v0.1.0-linux.tar.gz
-scripts/smoke_release.sh dist/yia-v0.1.0-macos.tar.gz
+tag="v$(uv version --short --frozen)"
+uv run --frozen python scripts/build_release.py --tag "$tag"
+case "$(uname -s)" in
+  Linux) scripts/smoke_release.sh "dist/yia-$tag-linux.tar.gz" ;;
+  Darwin) scripts/smoke_release.sh "dist/yia-$tag-macos.tar.gz" ;;
+esac
 ```
 
-이 검증은 임시 폴더에서 설치, 설정 생성, 라이선스 파일과 패키지 메타데이터, 번들 CLI, SQL 파일, 정지 상태를 확인합니다. Telegram 연결, 구독 요청, 자동 시작 서비스 등록은 수행하지 않습니다.
+이 검증은 임시 폴더에서 설치, 설정 생성, 워커 등록 정보 복원, `doctor --skip-login`의 인증서 누락 감지, 라이선스 파일과 패키지 메타데이터, 번들 CLI, SQL 파일, 정지 상태를 확인합니다. Telegram 연결, 구독 요청, 자동 시작 서비스 등록은 수행하지 않습니다.
 
 ## 태그로 발행
 
-PR 병합 시 CI가 실행됩니다. 아래 예시는 원격 `main`의 최신 커밋에 태그를 붙입니다. 먼저 `git fetch origin main`과 `git log -1 --oneline origin/main`으로 발행할 커밋을 확인하세요. 태그를 푸시하면 발행 절차가 시작됩니다.
+PR 병합 시 CI가 실행됩니다. Ubuntu와 macOS 검증이 모두 성공했는지 확인하세요. 아래 예시는 원격 `main`의 최신 커밋에 태그를 붙입니다. 먼저 `git fetch origin main`과 `git log -1 --oneline origin/main`으로 발행할 커밋을 확인하고 같은 커밋의 깨끗한 작업 폴더에서 실행하세요. 태그를 푸시하면 발행 절차가 시작됩니다.
 
 ```bash
-tag=v0.1.0
+tag="v$(uv version --short --frozen)"
 git tag -a "$tag" -m "YIA $tag" origin/main
 git push origin "$tag"
 ```

@@ -13,6 +13,29 @@ tar -xzf "$1" -C "$tmp"
     test -f config/persona.md
     test -f config/projects.toml
     test -f config/providers.toml
+    # A worker's profile can arrive after install.sh created the standalone template.
+    .venv/bin/python -I - <<'PY'
+import json
+from yia.settings import WORKER_PROFILE
+
+WORKER_PROFILE.parent.mkdir(parents=True)
+WORKER_PROFILE.write_text(json.dumps(dict(
+    YIA_HOST_NAME="demo", YIA_HUB_ADDRESS="127.0.0.1", YIA_HUB_PORT="9743",
+    TELEGRAM_ALLOWED_USER_IDS="100", YIA_GROUP_ID="0", YIA_GENERAL_TOPIC_ID="0",
+    YIA_NOTIFY_TARGET="100",
+)))
+PY
+    ./install.sh
+    grep -qx 'YIA_MODE=worker' .env
+    grep -qx 'YIA_HOST_NAME=' .env
+    # No TLS files were copied. The read-only diagnostic must not generate any.
+    if env -i HOME="$tmp" PATH="$PATH" .venv/bin/yia doctor --skip-login > doctor; then
+        exit 1
+    else
+        test "$?" = 2
+    fi
+    grep -q 'data/tls' doctor
+    test ! -e data/tls/local.key
     printf '%s\n' 'local persona' > config/persona.md
     printf '%s\n' '# local overrides' >> .env
     ./install.sh
