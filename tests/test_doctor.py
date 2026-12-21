@@ -46,9 +46,19 @@ def test_doctor_cli_checks_install_without_starting_or_writing(install):
     def snapshot():
         return {p: p.stat().st_mtime_ns for p in install.rglob("*")}
 
+    (install / "fixture.service").write_text(f"[Service]\nWorkingDirectory={install}\n")
     before = snapshot()
+    # Patch discovery in the child so it cannot inspect a live system-wide unit.
+    entrypoint = """
+import runpy
+from pathlib import Path
+from unittest.mock import patch
+
+with patch("yia.doctor.service_files", return_value=[("fixture", Path("fixture.service"))]):
+    runpy.run_module("yia", run_name="__main__")
+"""
     result = subprocess.run(
-        [sys.executable, "-m", "yia", "doctor", "--skip-login"],
+        [sys.executable, "-I", "-c", entrypoint, "doctor", "--skip-login"],
         env=dict(os.environ),
         capture_output=True,
         text=True,
@@ -56,10 +66,34 @@ def test_doctor_cli_checks_install_without_starting_or_writing(install):
     )
     assert result.returncode == 0, result
     assert "standalone" in result.stdout and "기동 시 생성" in result.stdout
-    assert "점검 생략" in result.stdout and "자동 시작" in result.stdout
+    assert "점검 생략" in result.stdout and "fixture 자동 시작 설정" in result.stdout
     assert "private" not in result.stdout + result.stderr
     assert "12345" not in result.stdout + result.stderr
     assert before == snapshot()
+
+
+@pytest.mark.parametrize(
+    "extra,valid",
+    [
+        ("  # comment\n", True),
+        ("\t# $(touch unsafe)\r\n  \t  \r\n", True),
+        ("   ", True),
+        ("  YIA_EXAMPLE=value\n", False),
+        ("  OPENAI_API_KEY=private\n", False),
+    ],
+)
+def test_doctor_and_launcher_agree_on_whitespace(install, extra, valid):
+    newline = "\r\n" if "\r\n" in extra else "\n"
+    envsync.LOCAL.write_text(envsync.LOCAL.read_text().replace("\n", newline) + extra)
+    assert doctor.diagnose(skip_login=True) == (0 if valid else 2)
+    result = subprocess.run(
+        ["/bin/sh", "-c", '. "$1" && load_yia_env', "sh", ROOT / "deploy/load-env.sh"],
+        env=dict(os.environ),
+        capture_output=True,
+        timeout=5,
+    )
+    assert result.returncode == (0 if valid else 1)
+    assert not Path("unsafe").exists()
 
 
 def test_doctor_reports_drift_without_syncing(install, capsys):
@@ -148,8 +182,8 @@ def test_doctor_only_queries_accounts_and_closes_providers(install, monkeypatch,
     assert "codex" in out and "[정상] claude" in out and "private" not in out + err
 
 
-def test_doctor_registered_worker_without_env_needs_existing_tls(install, capsys):
-    envsync.LOCAL.unlink()
+@pytest.fixture
+def registered_worker(install):
     WORKER_PROFILE.parent.mkdir(parents=True)
     WORKER_PROFILE.write_text(
         json.dumps(
@@ -164,6 +198,12 @@ def test_doctor_registered_worker_without_env_needs_existing_tls(install, capsys
             )
         )
     )
+
+
+def test_doctor_registered_worker_without_env_needs_existing_tls(
+    install, registered_worker, capsys
+):
+    envsync.LOCAL.unlink()
     assert doctor.diagnose(skip_login=True) == 2
     assert not (tls.ROOT / "local.key").exists()
     tls.generate()
@@ -174,6 +214,42 @@ def test_doctor_registered_worker_without_env_needs_existing_tls(install, capsys
     assert "worker" in out and "인증서" in out
     assert "private" not in out + err and "12345" not in out + err
     assert not envsync.LOCAL.exists()
+
+
+def test_doctor_previews_pending_worker_without_requiring_bot_token(
+    install, registered_worker, capsys
+):
+    envsync.LOCAL.write_bytes(envsync.TEMPLATE.read_bytes())
+    tls.generate()
+    tls.generate(install / "hub")
+    shutil.copy(install / "hub/local.crt", tls.ROOT / "hub.crt")
+    paths = (envsync.LOCAL, envsync.BASELINE, WORKER_PROFILE)
+    before = {p: (p.stat().st_ino, p.read_bytes()) for p in paths}
+    capsys.readouterr()
+    assert doctor.diagnose(skip_login=True) == 1
+    out, err = capsys.readouterr()
+    assert "sync-env" in out and "워커" in out and "인증서" in out
+    for unexpected in (
+        "필수 설정 누락",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_ALLOWED_USER_IDS",
+        "12345",
+    ):
+        assert unexpected not in out + err
+    assert {p: (p.stat().st_ino, p.read_bytes()) for p in paths} == before
+    assert envsync.run() == 0
+    assert doctor.diagnose(skip_login=True) == 0
+
+
+def test_pending_restore_does_not_hide_missing_tls_or_edited_standalone(registered_worker, capsys):
+    envsync.LOCAL.write_bytes(envsync.TEMPLATE.read_bytes())
+    capsys.readouterr()
+    assert doctor.diagnose(skip_login=True) == 2
+    assert "인증서" in capsys.readouterr().out
+    with envsync.LOCAL.open("a") as file:
+        file.write("# local\n")
+    assert doctor.diagnose(skip_login=True) == 2
+    assert "TELEGRAM_BOT_TOKEN" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ["yia.service", "com.movingwoo.yia.plist"])

@@ -103,9 +103,8 @@ def check_paths(config):
     return result
 
 
-def configuration():
-    _, text = envsync.read_local()
-    local = envsync.parse(text.replace("\r\n", "\n"), envsync.LOCAL)
+def configuration(text):
+    local = envsync.parse(text, envsync.LOCAL)
     env = {**os.environ, **local}
     blocked = blocked_api_keys(env)
     if blocked:
@@ -167,13 +166,13 @@ async def check_logins(config):
 
 def diagnose(*, skip_login=False):
     result = check_services()
-    drift = envsync.run(check=True)
+    drift, preview = envsync.run_with_preview(check=True)
     if drift == 2:
         return 2
     if drift:
         print("[주의] 설정 동기화 필요 · .venv/bin/yia sync-env")
     try:
-        config, local = configuration()
+        config, local = configuration(preview)
     except envsync.ConfigError as exc:
         print(f"[오류] {exc}")
         return 2

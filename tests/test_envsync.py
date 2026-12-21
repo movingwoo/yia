@@ -159,12 +159,12 @@ def test_worker_without_env_or_with_partial_overrides_keeps_profile():
     )
 
 
-def test_restoring_registered_worker_after_fresh_install(app, monkeypatch, capsys):
+@pytest.fixture
+def restored_worker(app):
     TEMPLATE.write_bytes((ROOT / TEMPLATE).read_bytes())
     for name in ("providers", "projects"):
         Path(f"config/{name}.toml").write_bytes((ROOT / f"config/{name}.example.toml").read_bytes())
     assert envsync.run() == 0
-    original = LOCAL.read_bytes()
     profile = dict(
         YIA_HOST_NAME="restored",
         YIA_HUB_ADDRESS="hub.invalid",
@@ -176,6 +176,11 @@ def test_restoring_registered_worker_after_fresh_install(app, monkeypatch, capsy
     )
     WORKER_PROFILE.parent.mkdir(parents=True)
     WORKER_PROFILE.write_text(json.dumps(profile))
+    return profile
+
+
+def test_restoring_registered_worker_after_fresh_install(restored_worker, monkeypatch, capsys):
+    original = LOCAL.read_bytes()
     assert envsync.run(check=True) == envsync.run(startup=True) == 1
     assert LOCAL.read_bytes() == original
     assert envsync.run() == 0
@@ -195,6 +200,36 @@ def test_restoring_registered_worker_after_fresh_install(app, monkeypatch, capsy
         9876,
     )
     assert cfg.users == {12345} and cfg.notify == "-222:3" and not cfg.token
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("YIA_HOST_NAME", "Bad Host"),
+        ("YIA_HUB_ADDRESS", ""),
+        ("YIA_HUB_ADDRESS", "  "),
+        ("YIA_HUB_PORT", ""),
+        ("YIA_HUB_PORT", "invalid"),
+        ("YIA_HUB_PORT", "65536"),
+        ("TELEGRAM_ALLOWED_USER_IDS", "12345,0"),
+        ("TELEGRAM_ALLOWED_USER_IDS", "invalid"),
+        ("YIA_GROUP_ID", "222"),
+        ("YIA_GENERAL_TOPIC_ID", "2"),
+        ("YIA_NOTIFY_TARGET", "-333:3"),
+        ("YIA_NOTIFY_TARGET", "99999"),
+    ],
+)
+def test_invalid_worker_values_do_not_change_settings(restored_worker, key, value, capsys):
+    WORKER_PROFILE.write_text(json.dumps({**restored_worker, key: value}))
+    BASELINE.write_text("{}")
+    before = {p: (p.stat().st_ino, p.read_bytes()) for p in (LOCAL, BASELINE, WORKER_PROFILE)}
+    capsys.readouterr()
+    for check in (True, False):
+        assert envsync.run(check=check) == 2
+        assert {p: (p.stat().st_ino, p.read_bytes()) for p in before} == before
+    out, err = capsys.readouterr()
+    assert "worker.json" in err
+    assert all(private not in out + err for private in ("invalid", "12345", "Bad Host", "-333"))
 
 
 @pytest.mark.parametrize(

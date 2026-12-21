@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .settings import WORKER_FIELDS, WORKER_PROFILE, with_worker_profile
+from .settings import WORKER_FIELDS, WORKER_PROFILE, validate_worker_profile
 
 TEMPLATE = Path(".env.example")
 LOCAL = Path(".env")
@@ -138,16 +138,16 @@ def merge(template, local, defaults, use_default, worker, *, restore_worker=Fals
     return "\n".join(lines), added, renamed, reset, values.keys() - defaults.keys()
 
 
-def sync(*, check=False, use_default=(), startup=False):
+def _sync(*, check, use_default, startup):
     check = check or startup
     if startup and not TEMPLATE.exists():
-        return 0
+        return 0, ""
     info, local = read_local()
     worker = WORKER_PROFILE.is_file()
     if info is None and (worker or (startup and os.getenv("TELEGRAM_ALLOWED_USER_IDS"))):
         if not startup:
             print("등록된 워커의 .env 없는 구성을 유지합니다.")
-        return 0
+        return 0, ""
     template = TEMPLATE.read_text(encoding="utf-8")
     defaults = parse(template, TEMPLATE)
     if not defaults:
@@ -176,18 +176,20 @@ def sync(*, check=False, use_default=(), startup=False):
     )
     if restore_worker:
         try:
-            with_worker_profile({})
+            validate_worker_profile()
         except (ValueError, OSError, RecursionError):
             raise ConfigError("data/tls/worker.json 등록 정보를 확인하세요.") from None
     content, added, renamed, reset, extra = merge(
         template, normalized, defaults, use_default, worker, restore_worker=restore_worker
     )
+    # Only preview the restored worker. Other pending edits must not mask missing settings.
+    preview = content if restore_worker else normalized
     content = content.replace("\n", newline)
     permissions = info is not None and stat.S_IMODE(info.st_mode) != 0o600
     update = content != local or permissions
     pending = update or hashes != previous
     if startup and not pending:
-        return 0
+        return 0, preview
     messages = []
     if info is None:
         messages.append(".env 생성")
@@ -222,12 +224,18 @@ def sync(*, check=False, use_default=(), startup=False):
         print("설정 동기화 명령 · .venv/bin/yia sync-env", file=stream)
         if changed:
             print("기존 값을 바꾸려면 .venv/bin/yia sync-env --use-default KEY", file=stream)
-    return int(check and pending)
+    return int(check and pending), preview
 
 
-def run(*, check=False, use_default=(), startup=False):
+def sync(*, check=False, use_default=(), startup=False):
+    status, _ = _sync(check=check, use_default=use_default, startup=startup)
+    return status
+
+
+def run_with_preview(*, check=True, use_default=(), startup=False):
+    """Return the exit code and local settings for diagnosis. Never log the settings."""
     try:
-        return sync(check=check, use_default=use_default, startup=startup)
+        return _sync(check=check, use_default=use_default, startup=startup)
     except ConfigError as exc:
         print(f".env 점검 오류 · {exc}", file=sys.stderr)
     except (OSError, ValueError, RecursionError):
@@ -235,7 +243,12 @@ def run(*, check=False, use_default=(), startup=False):
             ".env 점검 오류 · 파일 경로, 권한, 문자 인코딩과 기준 파일을 확인하세요.",
             file=sys.stderr,
         )
-    return 2
+    return 2, ""
+
+
+def run(*, check=False, use_default=(), startup=False):
+    status, _ = run_with_preview(check=check, use_default=use_default, startup=startup)
+    return status
 
 
 def missing_required(env):
