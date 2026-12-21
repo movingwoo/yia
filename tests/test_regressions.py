@@ -1,5 +1,7 @@
 import asyncio
 import importlib.util
+import io
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -137,15 +139,18 @@ def test_configuration_examples(app):
         Settings.load({**settings, **app.env, "YIA_NOTIFY_TARGET": "-999:2"})
 
 
-def test_document_monitor_diff_without_network(tmp_path, monkeypatch):
-    import io
-
+@pytest.fixture
+def watch(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location(
         "watch", Path(__file__).resolve().parents[1] / "scripts/watch.py"
     )
     watch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(watch)
     monkeypatch.chdir(tmp_path)
+    return watch
+
+
+def test_document_monitor_diff_without_network(watch, monkeypatch):
     monkeypatch.setattr(watch, "SOURCES", {"test": "https://example.invalid"})
 
     def serve(label):
@@ -160,6 +165,76 @@ def test_document_monitor_diff_without_network(tmp_path, monkeypatch):
     report = serve("billing change @name")
     assert "PRIORITY" in report and "billing" in report and "@name" not in report
     assert "volatile" not in report
+
+
+def test_document_monitor_ignores_page_noise_and_unchanged_keywords(watch):
+    def page(version):
+        return watch.normalize(f"""
+            <nav>New subscription {version}</nav>
+            <article>
+                <p>Using the Agent SDK with your subscription</p>
+                <p>Updated: {version} hours ago</p>
+                <p>Example {version}</p>
+                <template>{{"docsConfig": "Billing {version}"}}</template>
+                <h2>Related Articles</h2><a>Manage credits {version}</a>
+            </article>
+            <p>OAuth {version}</p>
+        """)
+
+    path = Path("claude-plan")
+    assert not watch.change(path, page(1))
+    assert not watch.change(path, page(2))
+    assert path.read_text().splitlines() == [
+        "Using the Agent SDK with your subscription",
+        "Example 2",
+    ]
+    report = watch.change(path, page(3) + "\nOAuth access requires a paid subscription.")
+    assert report == "+OAuth access requires a paid subscription."
+    assert watch.change(path, page(4)) == "-OAuth access requires a paid subscription."
+
+
+def test_document_monitor_reports_rate_changes(watch):
+    path = Path("codex-credits")
+    assert not watch.change(path, "Credits per 1M tokens\n50\n2.5\n250")
+    assert watch.change(path, "Credits per 1M tokens\n50\n3\n250") == "-2.5\n+3"
+
+
+def test_document_monitor_filters_release_churn(watch, monkeypatch):
+    url = watch.SOURCES["codex-releases"]
+    assert url.endswith("/releases/latest")
+    notes = "Fixed claude -p and Agent SDK\nAdded OAuth support\nNo breaking changes"
+    response = json.dumps({"body": notes, "assets": ["deprecated"]}).encode()
+    monkeypatch.setattr(watch.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(response))
+    assert watch.fetch("codex-releases", url) == notes
+
+    for source in watch.RELEASES:
+        path = Path(source)
+        assert not watch.change(path, "Deprecated old flag")
+        assert not watch.change(path, notes)
+        report = watch.change(path, "New features\nBreaking change: removed --old")
+        assert report == "+Breaking change: removed --old"
+
+
+def test_document_monitor_warns_once_per_outage_and_preserves_baseline(watch, monkeypatch):
+    monkeypatch.setattr(watch, "SOURCES", {"claude-plan": "https://example.invalid"})
+
+    def run(text=None):
+        def fetch(*args):
+            if text is None:
+                raise TimeoutError
+            return text
+
+        monkeypatch.setattr(watch, "fetch", fetch)
+        watch.main()
+        return Path("report.txt").read_text()
+
+    assert not run("Previous subscription limits")
+    assert not run()
+    assert "PRIORITY claude-plan" in run()
+    assert not run()
+    assert "-Previous subscription limits" in run("New subscription limits")
+    assert not run()
+    assert "PRIORITY claude-plan" in run()
 
 
 async def test_claude_bad_auth_cannot_start(app, monkeypatch):
