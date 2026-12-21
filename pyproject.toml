@@ -13,9 +13,9 @@ dependencies = [
   "croniter==8.0.0",
   "cryptography==51.0.1",
   "httpx==0.28.1",
-  "claude-agent-sdk==0.2.194",
+  "claude-agent-sdk==0.2.195",
   "mcp==2.3.0",
-  "openai-codex==0.177.4",
+  "openai-codex==0.178.0",
   "psutil==7.2.2",
   "python-telegram-bot==22.8",
 ]
