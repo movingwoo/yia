@@ -19,6 +19,14 @@ jobs:
             echo "::error::The tagged commit must already be part of main."
             exit 1
           }
+      - name: Extract the tagged version's release notes
+        run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" > release-notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yia-release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 7
   verify:
     needs: source
     uses: ./.github/workflows/ci.yml
@@ -39,7 +47,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$GITHUB_REF_NAME"
+          test -s release-notes.md
           files=("yia-$tag-linux.tar.gz" "yia-$tag-macos.tar.gz")
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "$tag" "${files[@]}" SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "YIA $tag" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "YIA $tag" --notes-file release-notes.md

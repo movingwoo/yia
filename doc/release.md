@@ -38,6 +38,10 @@ cp -n config/projects.example.toml config/projects.toml
 
 먼저 `git fetch origin --tags`와 `git tag --list 'v*' --sort=-version:refname`으로 기존 태그를 확인하세요. `pyproject.toml`의 `project.version`을 직전 정식 릴리스보다 높은 새 버전 `X.Y.Z`로 지정하고 `uv lock`으로 잠금 파일을 갱신합니다. `./update.sh`는 설치한 버전보다 높은 정식 버전만 받습니다.
 
+[변경 내역](../CHANGELOG.md) 맨 위에 `## X.Y.Z - YYYY-MM-DD` 형식으로 새 버전과 발행일을 적으세요. 버전 앞에 `v`를 붙이지 않습니다. 주제마다 `<details>`로 접을 수 있는 목록을 만들고 `<summary>`에 제목을 적으세요. 사용자가 체감할 변화와 수정한 문제를 한국어로 짧게 적습니다.
+
+아래 `scripts/release_notes.py` 명령으로 GitHub에 표시될 본문을 미리 확인하세요. 해당 버전의 제목 아래부터 다음 버전 제목 직전까지가 본문입니다. 해당 버전이 없거나 두 번 이상 나오거나 본문이 비어 있으면 발행을 중단합니다.
+
 변경 사항과 `uv.lock`을 함께 검토하고 [로컬 검증](acceptance.md#로컬-검증)을 실행하세요. README의 설치 명령과 `doc/`의 링크도 확인하세요. 문서를 추가했다면 `scripts/build_release.py`의 `DOCS` 목록에 포함해야 배포판에서도 열립니다.
 
 공개 전 `git status --short`로 커밋할 파일을 확인하세요. `git ls-files --cached --ignored --exclude-standard`에 파일이 표시되면 이미 추적 중인 파일이 현재 제외 규칙과 겹친다는 뜻입니다. `.gitignore`는 이전 커밋에 들어간 파일을 지우지 않으므로 공개할 이력도 확인하세요. 배포판은 별도로 `scripts/build_release.py`에서 지정한 파일만 포함합니다.
@@ -46,6 +50,7 @@ cp -n config/projects.example.toml config/projects.toml
 (
   set -eu
   tag="v$(uv version --short --frozen)"
+  uv run --frozen python scripts/release_notes.py "$tag"
   uv run --frozen python scripts/build_release.py --tag "$tag"
   case "$(uname -s)" in
     Linux)  (cd dist && sha256sum -c SHA256SUMS)
@@ -76,4 +81,4 @@ PR 병합 후 `git fetch origin main --tags`와 `git log -1 --oneline origin/mai
 )
 ```
 
-[Release 워크플로](https://github.com/movingwoo/yia/actions/workflows/release.yml)는 태그가 패키지 버전과 맞는지 검사하고 Linux와 macOS에서 테스트, 패키징, 설치 검증을 수행합니다. 두 작업이 성공하면 검증한 두 압축파일과 `SHA256SUMS`를 같은 [GitHub Release](https://github.com/movingwoo/yia/releases)에 발행합니다. 발행 작업에만 저장소 쓰기 권한을 줍니다. 실패하면 Actions 로그와 미완성 초안 여부를 확인하세요. 이미 발행한 버전을 수정할 때는 새 버전으로 발행하세요.
+[Release 워크플로](https://github.com/movingwoo/yia/actions/workflows/release.yml)는 태그가 가리키는 커밋의 `CHANGELOG.md`에서 해당 버전의 본문을 추출합니다. 태그와 패키지 버전이 일치하는지 검사하고 Linux와 macOS에서 테스트, 패키징, 설치 검증을 수행합니다. 두 작업이 성공하면 추출한 본문과 함께 검증한 두 압축파일과 `SHA256SUMS`를 [GitHub Release](https://github.com/movingwoo/yia/releases)에 발행합니다. 발행 작업에만 저장소 쓰기 권한을 줍니다. 실패하면 Actions 로그와 미완성 초안 여부를 확인하세요. 이미 발행한 배포판 파일을 변경해야 한다면 새 버전으로 발행하세요.
