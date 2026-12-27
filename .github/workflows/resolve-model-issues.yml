@@ -1,0 +1,63 @@
+name: Resolve model issues
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  catalog:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pull: ${{ steps.pull.outputs.number }}
+      models: ${{ steps.bundle.outputs.models }}
+    steps:
+      - id: pull
+        name: Identify the merged Dependabot PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -r '.[] | select(.user.login == "dependabot[bot]" and .merged_at and
+              .merge_commit_sha == env.GITHUB_SHA and .base.ref == env.GITHUB_REF_NAME and
+              .base.repo.full_name == env.GITHUB_REPOSITORY) | "number=\(.number)"' >> "$GITHUB_OUTPUT"
+      - if: steps.pull.outputs.number
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: steps.pull.outputs.number
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: bundle
+        if: steps.pull.outputs.number
+        run: |
+          uv sync --locked --python 3.12
+          uv run --frozen python scripts/watch_models.py
+          jq -cr '"models=\(tojson)"' .watch/models.json >> "$GITHUB_OUTPUT"
+  close:
+    needs: catalog
+    if: needs.catalog.outputs.pull && needs.catalog.outputs.models
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Close matching Nightly issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_NUMBER: ${{ needs.catalog.outputs.pull }}
+          BUNDLED_MODELS: ${{ needs.catalog.outputs.models }}
+        run: python3 -I scripts/model_issues.py

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -12,8 +13,10 @@ from yia.core.models import ModelInfo
 from yia.health.checks import HealthCheck
 
 
-def test_nightly_compares_both_offline_bundles_and_preserves_baseline(tmp_path):
+def test_nightly_compares_both_offline_bundles_and_preserves_baseline(tmp_path, monkeypatch):
     script = Path(__file__).resolve().parents[1] / "scripts/watch_models.py"
+    monkeypatch.syspath_prepend(str(script.parent))
+    from model_issues import findings
 
     def run():
         subprocess.run([sys.executable, script], cwd=tmp_path, check=True, timeout=75)
@@ -34,6 +37,14 @@ def test_nightly_compares_both_offline_bundles_and_preserves_baseline(tmp_path):
     assert "PRIORITY" in report and f"codex 모델 추가 · {added}" in report
     assert "claude 모델 제외 · removed-" in report and "@name" not in report
     assert f"claude {changed} 설정 변경" in report and path.read_text() == baseline
+    summary = f"SDK success, docs success.\n{report}"
+    digest = hashlib.sha256(summary.encode()).hexdigest()
+    repo = "https://github.com/example/yia"
+    body = f"<!-- yia-nightly:{digest} -->\n{summary}\n\n{repo}/actions/runs/123\n"
+    targets = findings(body, repo)
+    assert targets["codex"]["added"] == [added]
+    assert targets["claude"]["removed"] == ["removed-@name"]
+    assert targets["claude"]["settings"] == {changed: json.loads(baseline)["claude"][changed]}
     assert not run()
 
 
