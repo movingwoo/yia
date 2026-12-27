@@ -24,10 +24,28 @@ BREAKING = re.compile(
     re.I,
 )
 POLICY = re.compile(
-    r"\b(billing|billed|subscriptions?|oauth|api keys?|usage limits?|credits?|charged?|pricing)\b",
+    r"\b(billing|billed|subscriptions?|plans?|oauth|api keys?|(?:usage|rate) limits?|"
+    r"credits?|charged?|pricing|prices?)\b",
+    re.I,
+)
+IMPACT = re.compile(
+    r"\b(require[ds]?|must|mandatory|no longer|removed|disabled|"
+    r"not (?:allowed|available|covered|included|supported)|"
+    r"(?:billed|charged) (?:separately|per|at)|(?:now|will be) (?:billed|charged)|"
+    r"changes? to|(?:billing|pricing|price) changes?|will change|changed|changing|"
+    r"(?:in|de)crease[ds]?|reduce[ds]?|"
+    r"(?:new|previous|updated) (?:usage|rate|subscription) limits?)\b"
+    r"|\$\d|\blimits?(?: of| is| are|:)? \d"
+    r"|\b\d[\d,.]* (?:credits?|messages?|requests?|tokens?) per\b",
+    re.I,
+)
+INFORMATIONAL = re.compile(
+    r"\?$|\b(?:unchanged|no changes?|promotions?|promotional|bonus)\b"
+    r"|(?:\bnot|n['’]t) (?:change[ds]?|affect(?:ed)?|impact(?:ed)?)\b",
     re.I,
 )
 SKIP = {"style", "script", "nav", "footer", "svg", "noscript", "template", "aside", "time"}
+INLINE = {"a", "b", "code", "em", "i", "mark", "span", "strong", "u"}
 
 
 class Body(HTMLParser):
@@ -37,14 +55,21 @@ class Body(HTMLParser):
         self.parts = []
         self.article = []
         self.in_article = False
+        self.new_line = True
 
     def handle_starttag(self, tag, attrs):
+        if tag in INLINE:
+            return
+        self.new_line = True
         if tag in SKIP:
             self.skip += 1
         elif tag == "article" and not self.skip:
             self.in_article = True
 
     def handle_endtag(self, tag):
+        if tag in INLINE:
+            return
+        self.new_line = True
         if tag in SKIP:
             self.skip = max(0, self.skip - 1)
         elif tag == "article" and not self.skip:
@@ -53,14 +78,18 @@ class Body(HTMLParser):
     def handle_data(self, data):
         if not self.skip and data.strip():
             parts = self.article if self.in_article else self.parts
-            parts.append(" ".join(data.split()))
+            if self.new_line:
+                parts.append([])
+                self.new_line = False
+            parts[-1].append(" ".join(data.split()))
 
 
 def normalize(text):
     parser = Body()
     parser.feed(text)
     lines = []
-    for line in parser.article or parser.parts:
+    for parts in parser.article or parser.parts:
+        line = " ".join(parts)
         if line.casefold() == "related articles":
             break
         if not line.lower().startswith("updated:"):
@@ -83,14 +112,16 @@ def fetch(name, url):
     return text
 
 
-def relevant(name, line):
-    if BREAKING.search(line):
-        return True
+def relevant(name, line, other_snapshot=""):
     if name in RELEASES:
-        return False
+        return bool(BREAKING.search(line))
     if name == "codex-credits" and re.fullmatch(r"\d[\d,.]*", line):
         return True
-    return bool(POLICY.search(line))
+    for part in re.split(r"(?<=[.!?;])\s+|\s+but\s+", line, flags=re.I):
+        policy = POLICY.search(part) and IMPACT.search(part) and not INFORMATIONAL.search(part)
+        if (BREAKING.search(part) or policy) and f" {part} " not in other_snapshot:
+            return True
+    return False
 
 
 def change(path, text):
@@ -100,12 +131,19 @@ def change(path, text):
     path.write_text(text)
     if old is None:
         return ""
+    # Ignore statements that only moved or wrapped differently around inline tags.
+    other = {"+": f" {' '.join(old.splitlines())} ", "-": f" {' '.join(text.splitlines())} "}
     # Release notes rotate. Dropping an old entry is not a new breaking change.
     signs = "+" if path.name in RELEASES else ("+", "-")
     diff = difflib.unified_diff(old.splitlines(), text.splitlines(), n=0, lineterm="")
-    return "\n".join(
-        line for line in diff if line.startswith(signs) and relevant(path.name, line[1:])
+    report = "\n".join(
+        line
+        for line in diff
+        if line.startswith(signs) and relevant(path.name, line[1:], other[line[0]])
     )
+    if not report:
+        print(f"{path.name} changed without alert")
+    return report
 
 
 def main():

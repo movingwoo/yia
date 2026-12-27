@@ -199,6 +199,74 @@ def test_document_monitor_reports_rate_changes(watch):
     assert watch.change(path, "Credits per 1M tokens\n50\n3\n250") == "-2.5\n+3"
 
 
+def test_document_monitor_reads_inline_policy_text_without_alerting_on_format_changes(watch):
+    path = Path("claude-plan")
+    # Existing caches used one line per HTML text node.
+    assert not watch.change(path, "SDK access requires a paid\nsubscription\nfor teams.")
+    text = watch.normalize(
+        "<p>SDK access requires a paid <a>subscription</a> for teams.</p><p>Read the guide.</p>"
+    )
+    assert not watch.change(path, text)
+    assert path.read_text() == text
+    assert not watch.change(path, text.replace("\nRead the guide.", " See the examples."))
+    assert not watch.change(path, text)
+    new = watch.normalize("<p>SDK access requires an <strong>API key</strong> for teams.</p>")
+    assert watch.change(path, new) == (
+        "-SDK access requires a paid subscription for teams.\n"
+        "+SDK access requires an API key for teams."
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "notice"),
+    [
+        (
+            "codex-credits",
+            "Why do some subscribers get promotional credits?\n"
+            "We’re testing promotional credits with a small group of monthly subscribers. "
+            "Credits are added automatically.",
+        ),
+        (
+            "codex-plan",
+            "This retirement doesn’t change API access or Codex sessions that use your own API key.",
+        ),
+        ("claude-plan", "Learn about your subscription and check your credit balance."),
+        ("codex-sdk", "Read the OAuth and API key guide for setup instructions."),
+        ("codex-plan", "There are no changes to billing or usage limits."),
+        ("codex-credits", "This promotion adds $10 in credits to eligible accounts."),
+        ("claude-sdk", "Does the SDK require an API key?"),
+    ],
+)
+def test_document_monitor_ignores_informational_notices(watch, source, notice, capsys):
+    path = Path(source)
+    assert not watch.change(path, "Overview")
+    updated = f"Overview\n{notice}"
+    assert not watch.change(path, updated)
+    assert capsys.readouterr().out == f"{source} changed without alert\n"
+    assert path.read_text() == updated
+    assert not watch.change(path, "Overview")
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        "OAuth now requires a paid subscription.",
+        "You must use an API key for SDK access.",
+        "Extra usage will be billed separately.",
+        "The usage limit increased to 200 messages per week.",
+        "The monthly subscription price is $25.",
+        "Codex is no longer included in the Plus plan.",
+        "API key access hasn't changed. OAuth access now requires a subscription.",
+        "Billing is unchanged, but OAuth will be disabled.",
+    ],
+)
+def test_document_monitor_reports_policy_changes_among_routine_edits(watch, policy):
+    path = Path("codex-plan")
+    assert not watch.change(path, "Overview")
+    assert watch.change(path, f"Overview\nManage credits\n{policy}") == f"+{policy}"
+    assert watch.change(path, "Overview") == f"-{policy}"
+
+
 def test_document_monitor_filters_release_churn(watch, monkeypatch):
     url = watch.SOURCES["codex-releases"]
     assert url.endswith("/releases/latest")
