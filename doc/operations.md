@@ -292,6 +292,8 @@ launchctl print "gui/$(id -u)/com.movingwoo.yia"
 - 문서 조회 실패는 출처별로 기록합니다. 처음에는 실행 로그에만 남기고 2회 연속 실패하면 복구 전까지 한 번만 알립니다. 다음 조회에 성공하면 마지막 성공 기록과 비교합니다. 실행 링크를 제외한 보고 내용이 같은 봇 이슈가 열려 있으면 새로 만들지 않습니다.
 - 호스트는 최근 Nightly 성공이 48시간 넘게 없거나 새 이슈·릴리스가 나타나면 알립니다. 성공 기록이 한 건도 없다면 빈 목록을 처음 확인한 시점부터 48시간을 잽니다.
 - 같은 시각에 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#schedule-)이 `openai-codex`와 `claude-agent-sdk`의 버전 업데이트를 확인합니다. 새 버전은 한 PR로 묶습니다. Nightly 수동 실행과 별개로 동작합니다. PR에서 `pyproject.toml`, `uv.lock`과 Linux·macOS CI 결과를 검토하고 병합하세요. 서버 반영은 설치 방식에 맞는 업데이트 절차를 따릅니다.
+- Dependabot PR을 병합한 뒤 `main`의 해당 커밋에서 CI가 통과하면 [Resolve model issues](../.github/workflows/resolve-model-issues.yml)가 열린 모델 변경 이슈를 확인합니다. PR에서 관련 SDK를 하나 이상 업데이트해야 합니다. 모델이 바뀐 SDK가 모두 감지 버전 이상이고 번들에서 모델 추가·제외와 설정 변경이 모두 확인되면 이슈를 자동으로 닫습니다. 서버 설치나 배포는 별도입니다.
+- 문서 경고나 점검 실패가 섞인 이슈, 본문을 수정한 이슈, 자동 종료 도입 전 이슈는 직접 확인하세요. CI가 끝나기 전에 `main`에 새 커밋이 들어온 경우에도 자동 종료를 건너뜁니다.
 
 #### DB 백업
 

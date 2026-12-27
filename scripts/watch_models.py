@@ -8,6 +8,8 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from model_issues import SDKS, marker
+
 from yia.health.catalog import changes, snapshot
 
 
@@ -33,7 +35,7 @@ def compare(directory, current):
     for name, models in current.items():
         alerts.extend(changes(name, previous.get(name), models))
     path.write_text(json.dumps(current, sort_keys=True, indent=2) + "\n")
-    return alerts
+    return previous, alerts
 
 
 def main():
@@ -51,15 +53,17 @@ def main():
             DISABLE_AUTOUPDATER="1",
         )
         catalogs = asyncio.run(collect(Path(home)))
-    alerts = compare(Path(".watch"), catalogs)
-    versions = ", ".join(f"{sdk} {version(sdk)}" for sdk in ("openai-codex", "claude-agent-sdk"))
-    print(versions)
+    previous, alerts = compare(Path(".watch"), catalogs)
+    versions = {provider: version(sdk) for provider, sdk in SDKS.items()}
+    heading = ", ".join(f"{sdk} {versions[provider]}" for provider, sdk in SDKS.items())
+    print(heading)
     for name, models in catalogs.items():
         print(f"{name} models: {len(models)}")
     report = ""
     if alerts:
         excerpt = "\n".join(alerts)[:6000].replace("@", "＠").replace("\n", "\n    ")
-        report = f"PRIORITY 번들 모델 목록 변경 ({versions})\n\n    {excerpt}\n\n"
+        report = f"PRIORITY 번들 모델 목록 변경 ({heading})\n\n    {excerpt}\n\n"
+        report += marker(previous, catalogs, versions) + "\n"
     Path("report.txt").write_text(report)
 
 
