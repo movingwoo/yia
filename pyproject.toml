@@ -13,7 +13,7 @@ dependencies = [
   "croniter==8.0.0",
   "cryptography==51.0.1",
   "httpx==0.28.1",
-  "claude-agent-sdk==0.2.204",
+  "claude-agent-sdk==0.2.205",
   "mcp==2.3.0",
   "openai-codex==0.180.0",
   "psutil==7.2.2",
